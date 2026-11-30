@@ -1,9 +1,10 @@
 'use client';
 
 import {useState} from 'react';
-import {CheckCircle2,Link2,Plus,Tag} from 'lucide-react';
+import {CheckCircle2,Link2,ListChecks,Plus,Tag} from 'lucide-react';
 import {healthImportYear,healthTicketLabel,type HealthImportRow} from '@/lib/health-events';
 import {readHealthWorkbook} from '@/lib/health-workbook';
+import type {HealthTicketFollowup} from '@/lib/health-ticket-followup';
 import type {QRecord} from '@/lib/workflows';
 
 type Preview={sheet:string;line:number;date:string;type:string;state:string};
@@ -55,13 +56,14 @@ export function HealthEventImport({onImported}:{onImported:(message:string)=>voi
  </details>;
 }
 
-export function HealthEventTicket({record,canEdit,canCreate,locked,onBusy,onLinked,onLater}:{
- record:QRecord;canEdit:boolean;canCreate:boolean;locked:boolean;onBusy:(busy:boolean)=>void;
+export function HealthEventTicket({record,ticket,canEdit,canCreate,locked,onBusy,onLinked,onLater}:{
+ record:QRecord;ticket?:HealthTicketFollowup;canEdit:boolean;canCreate:boolean;locked:boolean;onBusy:(busy:boolean)=>void;
  onLinked:(ticketId:string,revision:number)=>void;onLater?:()=>void;
 }){
  const [mode,setMode]=useState<'create'|'link'|'replace'|'unlink'|null>(null),[value,setValue]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const linked=record.details.linkedTicketId;
+ const keepsAnalysis=record.status==='Clôturé'&&!record.details.analysis?.trim();
  const label=healthTicketLabel(record.details.eventType||'');
  function choose(next:typeof mode){
   const date=record.details.date?.split('-').reverse().join('/');
@@ -101,13 +103,29 @@ export function HealthEventTicket({record,canEdit,canCreate,locked,onBusy,onLink
   <div className="health-ticket-bar">
    {linked&&<a className="primary" href={'/tickets?id='+encodeURIComponent(linked)} target="_blank" rel="noreferrer"><Link2 size={17}/> Ouvrir le ticket</a>}
    {canEdit&&(linked?<>
-    <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('replace')}>Remplacer le lien</button>
-    <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('unlink')}>Dissocier</button>
+    {!keepsAnalysis&&<>
+     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('replace')}>Remplacer le lien</button>
+     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('unlink')}>Dissocier</button>
+    </>}
    </>:<>
     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('link')}><Link2 size={16}/> Rattacher un ticket</button>
     {canCreate&&!onLater&&mode!=='create'&&<button type="button" className="primary" disabled={locked||busy} onClick={()=>choose('create')}><Plus size={16}/> Préparer un ticket</button>}
    </>)}
   </div>
+  {keepsAnalysis&&linked&&canEdit&&<p className="health-ticket-hint">Rouvrez l’événement pour modifier le lien vers son analyse.</p>}
+  {ticket&&<div className="health-ticket-report">
+   <div className="health-ticket-facts">
+    <span>{ticket.status}</span>
+    <span><ListChecks size={16} aria-hidden="true"/>{ticket.actions.total?
+     ticket.actions.done+' / '+ticket.actions.total+' actions terminées': 'Aucune action dans le ticket'}</span>
+   </div>
+   {ticket.analysis?<div className="health-ticket-causes">
+    <strong><CheckCircle2 size={17} aria-hidden="true"/> Causes renseignées dans le ticket</strong>
+    <p>{ticket.analysis.method}</p>
+    <ul>{ticket.analysis.causes.map((cause,index)=><li key={index}>{cause}</li>)}</ul>
+    {ticket.analysis.total>ticket.analysis.causes.length&&<p>Voir les autres causes dans le ticket.</p>}
+   </div>:<p className="health-ticket-hint">Les causes saisies dans le ticket seront reprises ici pour le suivi.</p>}
+  </div>}
   {!linked&&!canEdit&&<p>Aucun ticket rattaché.</p>}
   {mode&&canEdit&&<div className="edit-fields">
    {mode==='unlink'?<p>Le ticket reste dans l’espace Tickets et son lien sera retiré de cette fiche.</p>:<label>{mode==='create'?'Intitulé du ticket':'Lien ou identifiant du ticket'}

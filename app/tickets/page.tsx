@@ -7,7 +7,7 @@ import {serviceHref} from '@/lib/navigation';
 import {AccountGate,type Account} from '@/components/account-gate';
 import {HubFrame,hubRequest,useHubMeta,useServiceFilter} from '@/components/hub-layout';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel,AlertDialogAction} from '@/components/ui/alert-dialog';
-import {categories,ticketStatuses,newTicket,ticketError,todayParis,type Ticket,type Row} from '@/lib/hub';
+import {categories,ticketStatuses,ticketUpdatesChannel,newTicket,ticketError,todayParis,type Ticket,type Row} from '@/lib/hub';
 import {ListPagination} from '@/components/list-pagination';
 import {categoryVisuals} from '@/lib/ticket-visuals';
 import {CategoryMark,TeamMark,TicketVisualSelect} from '@/components/ticket-visuals';
@@ -56,6 +56,11 @@ function create(preselected?:string,prefill:Partial<Pick<Ticket,'title'|'descrip
 function patch(v:Partial<Ticket>){setEdit(e=>e&&({...e,data:{...e.data,...v}}))}
 async function archiveTicket(){if(!edit)return;setBusy(true);setModalError('');try{await hubRequest('/api/hub',{action:'archive-ticket',id:edit.id,revision:edit.revision,archive:!edit.data.archivedAt});await open(edit.id);await load()}catch(e){setModalError((e as Error).message)}finally{setBusy(false)}}
 async function save(){if(!edit)return;const issue=ticketError(edit.data);if(issue){setModalError(issue);return}setBusy(true);setModalError('');try{const r=await hubRequest('/api/hub',{action:'ticket',id:edit.id||undefined,revision:edit.revision,data:edit.data});setEdit({...edit,id:r.id,revision:r.revision,author:edit.author||(!edit.id?account.displayName:undefined)});setBaseline(JSON.stringify(edit.data));history.replaceState(null,'',ticketHref('/tickets?id='+encodeURIComponent(r.id)+(archive?'&archive=1':''),team));const count=r.actionNotifications||0;
+ if(typeof BroadcastChannel!=='undefined'){
+  const channel=new BroadcastChannel(ticketUpdatesChannel);
+  channel.postMessage(r.id);
+  channel.close();
+ }
  setModalNotice(count===1?'Ticket enregistré. Le pilote a reçu la notification d’attribution.':
   count>1?'Ticket enregistré. '+count+' notifications d’attribution envoyées.':'Ticket enregistré.');await load()}catch(e){setModalError((e as Error).message)}finally{setBusy(false)}}
 const recipientIds=edit?[...new Set([edit.data.pilot,...edit.data.responsibles,...edit.data.actions.map(a=>a.pilot)].filter(Boolean))]:[];

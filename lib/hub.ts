@@ -1,5 +1,6 @@
 export const categories=['Sécurité','Environnement','Production','Qualité','Ressources humaines','Maintenance','R&D','Autre'];
 export const ticketStatuses=['Ouvert','En cours','À vérifier','Clôturé'];
+export const ticketUpdatesChannel='polytechs-ticket-updated';
 export type Task={id:string;title:string;done:boolean;pilot:string;due:string};
 export type TicketLabel={id:string;kind:'topic'|'location';category:string;name:string;deletedAt?:string|null};
 export const labelKey=(name:string)=>name.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('fr').replace(/\s+/g,' ').trim();

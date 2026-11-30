@@ -4,9 +4,27 @@ import {recordAccess} from '@/lib/record-access';
 import {teamsAllowed} from '@/lib/team-access';
 import {labelKey,newTicket,type Ticket} from '@/lib/hub';
 import {healthEventKind,healthTicketLabel} from '@/lib/health-events';
+import {healthTicketFollowups} from '@/lib/health-ticket-followup';
 
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const idValid=(v:unknown):v is string=>typeof v==='string'&&/^[\w-]{1,100}$/.test(v);
+
+export async function GET(request:Request){
+ try{
+  const gate=await requireRole(request);
+  if(gate.error)return gate.error;
+  const id=new URL(request.url).searchParams.get('recordId');
+  if(!idValid(id))return respond({error:'Identifiant de fiche invalide.'},400);
+  const db=database();
+  const record=await db.prepare('SELECT kind,details FROM records WHERE id=? AND kind=?')
+   .bind(id,healthEventKind).first<{kind:string;details:string}>();
+  const canRead=await recordAccess(gate.user!,[]);
+  if(!record||!canRead(record))return respond({error:'Fiche non accessible.'},403);
+  const ticketId=JSON.parse(record.details).linkedTicketId;
+  const [ticket]=await healthTicketFollowups(db,gate.user!,typeof ticketId==='string'?[ticketId]:[]);
+  return respond({ticket:ticket??null});
+ }catch{return respond({error:'Le suivi du ticket est indisponible.'},503);}
+}
 
 export async function POST(request:Request){
  try{
@@ -16,7 +34,7 @@ export async function POST(request:Request){
   if(!body||!idValid(body.recordId)||!Number.isSafeInteger(body.revision)||!['create','link','replace','unlink'].includes(body.mode||''))
    return respond({error:'Demande de rattachement invalide.'},400);
   const db=database();
-  const record=await db.prepare('SELECT * FROM records WHERE id=? AND kind=?').bind(body.recordId,healthEventKind).first<{id:string;kind:string;details:string;revision:number}>();
+  const record=await db.prepare('SELECT * FROM records WHERE id=? AND kind=?').bind(body.recordId,healthEventKind).first<{id:string;kind:string;details:string;revision:number;status:string}>();
   const writable=await recordAccess(gate.user!,[],true);
   if(!record||!writable(record))return respond({error:'Fiche non accessible.'},403);
   if(record.revision!==body.revision)return respond({error:'La fiche a changé. Fermez-la puis rouvrez-la.'},409);
@@ -25,6 +43,8 @@ export async function POST(request:Request){
    return respond({error:'Un ticket est déjà rattaché à cet événement.'},409);
   if(['replace','unlink'].includes(body.mode||'')&&!details.linkedTicketId)
    return respond({error:'Aucun ticket n’est rattaché à cet événement.'},409);
+  if(['replace','unlink'].includes(body.mode||'')&&record.status==='Clôturé'&&!details.analysis?.trim())
+   return respond({error:'Rouvrez l’événement avant de modifier le ticket qui porte son analyse.'},409);
   const now=new Date().toISOString();
   let ticketId='';
   let ticket:Ticket|undefined;

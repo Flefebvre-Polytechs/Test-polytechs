@@ -17,6 +17,11 @@ function load(file,imports={}){
 const sqlite=new DatabaseSync(':memory:');
 sqlite.exec(`
  CREATE TABLE users(id TEXT PRIMARY KEY);
+ CREATE TABLE teams(id TEXT PRIMARY KEY);
+ CREATE TABLE team_access(team_id TEXT,restricted INTEGER);
+ CREATE TABLE team_members(team_id TEXT,user_id TEXT,level TEXT);
+ INSERT INTO teams VALUES ('qsse'),('rh');
+ INSERT INTO team_members VALUES ('qsse','editor','contributor');
  CREATE TABLE records(id TEXT PRIMARY KEY,title TEXT,kind TEXT,domain TEXT,status TEXT,priority TEXT,owner TEXT,due TEXT,description TEXT,url TEXT,details TEXT,created TEXT,updated TEXT,revision INTEGER,source_id TEXT);
  CREATE TABLE record_deletions(record_id TEXT);
  CREATE TABLE record_history(id TEXT PRIMARY KEY,record_id TEXT,revision INTEGER,snapshot TEXT,saved_at TEXT);
@@ -29,7 +34,9 @@ function prepare(sql){
  const bind=(...params)=>({run:()=>({meta:{changes:statement.run(...params).changes}}),all:()=>({results:statement.all(...params)}),first:()=>statement.get(...params)});
  return {...bind(),bind};
 }
+let beforeBatch;
 const db={prepare,async batch(statements){
+ beforeBatch?.();beforeBatch=undefined;
  sqlite.exec('BEGIN');
  try{const result=statements.map(statement=>statement.run());sqlite.exec('COMMIT');return result}
  catch(error){sqlite.exec('ROLLBACK');throw error}
@@ -39,11 +46,17 @@ let accessHealth=true,accessTickets=true,accessHazards=true;
 const modules=load('lib/modules.ts');
 const events=load('lib/health-events.ts',{'./modules':modules});
 const hub=load('lib/hub.ts');
+const workflows=load('lib/workflows.ts',{'./modules':modules,'./prevention-rules':load('lib/prevention-rules.ts')});
+const teamAccess=load('lib/team-access.ts',{'@/db/raw':{database:()=>db}});
+const healthFollowup=load('lib/health-ticket-followup.ts',{'@/lib/hub':hub,'@/lib/team-access':teamAccess,
+ '@/lib/gmao-server':{gmaoTicketReader:async()=>false}});
 const dashboard={...load('lib/unit-dashboard.ts'),parisToday:()=> '2026-11-17'};
 const bird=load('lib/bird-pyramid.ts',{'./health-events':events,'./hub':hub,'./unit-dashboard':dashboard});
 const deps={'@/db/raw':{database:()=>db},'@/lib/health-events':events,'@/lib/hub':hub,
  '@/lib/bird-pyramid':bird,'@/lib/unit-dashboard':dashboard,
- '@/lib/workflows':{dateToday:()=> '2026-11-17',dateValid:hub.validDate},
+ '@/lib/workflows':{...workflows,dateToday:()=> '2026-11-17',dateValid:hub.validDate},
+ '@/lib/health-ticket-followup':healthFollowup,
+ '@/lib/prevention-control':{},
  '@/lib/access':{checkOrigin:request=>request.headers.get('origin')==='https://example.test',
   requireRole:async(request,role)=>user.role==='reader'||role==='admin'&&user.role!=='admin'
    ?{error:Response.json({}, {status:403})}:{user}},
@@ -52,6 +65,7 @@ const deps={'@/db/raw':{database:()=>db},'@/lib/health-events':events,'@/lib/hub
 };
 const importer=load('app/api/records/health-import/route.ts',deps);
 const ticketLink=load('app/api/records/health-ticket/route.ts',deps);
+const recordsRoute=load('app/api/records/route.ts',deps);
 const pyramid=load('app/api/records/health-pyramid/route.ts',deps);
 const getPyramid=()=>pyramid.GET(new Request('https://example.test'));
 const post=(route,body,origin='https://example.test')=>route.POST(new Request('https://example.test',{method:'POST',
@@ -180,5 +194,71 @@ try{
   {id:'recent-legacy',date:'2026-11-10',time:'',type:'Situation dangereuse',level:'hazard'},
  ]);
  assert.equal(bird.summarizeBirdEvents([],'2026-01-04',true).recent.from,'2025-12-28');
- console.log('Événements SSE : ticket étiqueté, pyramide, périodes, liste des événements de J−7, droits et confidentialité vérifiés.');
+
+ const methods=[
+  [{method:'5p',values:{},causes:[{id:'cause',parentId:null,answer:'',conclusion:'Fixation desserrée'}]},true],
+  [{method:'5p',values:{},paths:[{id:'ancienne-piste',name:'Machine',values:{p1:'Guidage mal ajusté'}}]},true],
+  [{method:'ishikawa',values:{materiel:'Butée usée'}},true],
+  [{method:'8d',values:{d4:'Accessoire inadapté'}},true],
+  [{method:'8d',values:{'root-equipment':'Oui'}},true],
+  [{method:'8d',values:{containment:'Balisage posé',problem:'Chute',method:'Analyse prévue'}},false],
+  [{method:'qqoqccp',values:{pourquoi:'Comprendre le contexte'}},false],
+  [{method:'arbre-causes',values:{},causeTree:{outcome:'Chute',facts:[{id:'fact',text:'Sol encombré',kind:'variation'}],
+   links:[{antecedentId:'fact',effectId:'final',uncertain:false}]}},true],
+  [{method:'arbre-causes',values:{},causeTree:{outcome:'Chute',facts:[{id:'fact',text:'Hypothèse',kind:'variation'}],
+   links:[{antecedentId:'fact',effectId:'final',uncertain:true}]}},false],
+ ];
+ const ticketData=sqlite.prepare('SELECT data FROM hub_tickets WHERE id=?');
+ const saveTicket=sqlite.prepare('UPDATE hub_tickets SET data=?,revision=revision+1 WHERE id=?');
+ for(const [analysis,documented] of methods){
+  saveTicket.run(JSON.stringify({...nearData,analysis}),near.ticketId);
+  const [followup]=await healthFollowup.healthTicketFollowups(db,user,[near.ticketId]);
+  assert.equal(!!followup.analysis,documented,JSON.stringify(analysis));
+ }
+
+ const declaration={...workflows.blank,kind:'Accidents du travail',title:'Test de déclaration',status:'Signalé',owner:'Pilote test',
+  details:{eventType:'Presque-accident',date:'2026-09-01',place:'Atelier test',circumstances:'Faits enregistrés',immediate:'Zone isolée'}};
+ const {record:declared}=await (await post(recordsRoute,declaration)).json();
+ assert.ok(declared.id);
+ const closed={...declared,status:'Clôturé'};
+ saveTicket.run(JSON.stringify({...nearData,analysis:methods[0][0]}),near.ticketId);
+ const fault=await post(recordsRoute,{...closed,details:{...closed.details,linkedTicketId:near.ticketId}});
+ assert.equal(fault.status,400,'Le client ne peut pas choisir un ticket différent pour la validation.');
+ const {ticketId:followId,revision:followRevision}=await (await post(ticketLink,{...draft,recordId:declared.id})).json();
+ const readyToClose={...closed,revision:followRevision};
+ assert.equal((await post(recordsRoute,readyToClose)).status,400,'Créer un ticket vide ne suffit pas.');
+ const followData=JSON.parse(ticketData.get(followId).data);
+ const analysis={method:'5p',values:{p1:'Butée de protection desserrée'}};
+ const action={id:'verifier',title:'Vérifier la butée',done:false,pilot:'',due:''};
+ saveTicket.run(JSON.stringify({...followData,analysis,teams:['qsse','rh'],actions:[action]}),followId);
+ const followRequest=()=>ticketLink.GET(new Request('https://example.test?recordId='+declared.id));
+ user={role:'editor',id:'editor',displayName:'QSSE uniquement'};
+ assert.equal((await (await followRequest()).json()).ticket,null);
+ assert.equal((await post(recordsRoute,readyToClose)).status,400,'Le ticket RH non lisible ne peut pas servir à la clôture.');
+ assert.ok(!(await (await recordsRoute.GET(new Request('https://example.test'))).json()).healthTickets.some(ticket=>ticket.id===followId));
+ saveTicket.run(JSON.stringify({...followData,analysis,actions:[action]}),followId);
+ const linkView=await followRequest();
+ assert.equal(linkView.headers.get('cache-control'),'private, no-store');
+ const followed=(await linkView.json()).ticket;
+ assert.deepEqual(followed.analysis.causes,['Butée de protection desserrée']);
+ assert.deepEqual(followed.actions,{done:0,total:1});
+ accessHealth=false;
+ assert.equal((await followRequest()).status,403);
+ accessHealth=true;
+ const official=await post(recordsRoute,{...readyToClose,details:{...readyToClose.details,eventType:'Accident avec arrêt'}});
+ assert.equal(official.status,400);
+ assert.match((await official.json()).error,/Référence de la déclaration externe/);
+ beforeBatch=()=>saveTicket.run(JSON.stringify(followData),followId);
+ assert.equal((await post(recordsRoute,readyToClose)).status,409,'Une analyse modifiée pendant la clôture impose une nouvelle vérification.');
+ saveTicket.run(JSON.stringify({...followData,analysis,actions:[action]}),followId);
+ const result=await post(recordsRoute,readyToClose);
+ assert.equal(result.status,200);
+ const resultRecord=(await result.json()).record;
+ assert.equal(resultRecord.status,'Clôturé');
+ assert.equal(resultRecord.details.analysis,undefined);
+ assert.equal(resultRecord.details.linkedTicketId,followId);
+ assert.equal((await post(ticketLink,{recordId:declared.id,revision:resultRecord.revision,mode:'unlink'})).status,409);
+ const local=await post(recordsRoute,{...closed,id:undefined,details:{...closed.details,analysis:'Cause saisie dans le registre'}});
+ assert.equal(local.status,200,'Une analyse directe permet de clôturer sans ticket.');
+ console.log('Événements SSE : périodes, suivi du ticket, méthodes d’analyse, accès et clôture sans double saisie vérifiés.');
 }finally{sqlite.close()}

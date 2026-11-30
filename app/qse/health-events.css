@@ -45,6 +45,32 @@
 .health-followup p,.health-ticket-preview p{margin:3px 0 0;color:#526b7e;font-size:.82rem;line-height:1.4}
 .health-ticket-preview{display:grid;gap:5px}
 .health-ticket-preview>span{display:inline-flex;align-items:center;gap:6px;justify-self:start;padding:4px 8px;border-radius:6px;background:#eaf3fa;color:#185a85;font-size:.79rem;font-weight:680}
+.health-form-fields{gap:10px}
+.health-form-card{border:1px solid #dce7ef;border-radius:11px;padding:13px;background:#f7fafc;min-width:0}
+.health-form-card h3,.health-form-card summary{margin:0;color:#164566;font-size:.95rem;font-weight:700}
+.health-form-card summary{cursor:pointer}
+.health-form-card summary:focus-visible{outline:2px solid #0064a5;outline-offset:3px}
+.health-form-card small,.health-form-card p,.health-ticket-hint{margin:8px 0 0;color:#50697c;font-size:.82rem;line-height:1.4}
+.health-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin-top:10px;align-items:start}
+.health-form-grid>*{min-width:0}
+.health-field-wide{grid-column:1/-1}
+.health-form-card :is(select,input,textarea){min-width:0;max-width:100%}
+.health-form-card select{width:100%;min-height:40px;padding:7px 9px;border:1px solid #d8e5f0;border-radius:5px;background:#fff;color:#304d64;font-size:14px}
+.health-form-card textarea{resize:vertical}
+.health-form-details>label{margin-top:9px}
+.health-form-details .doclink{display:inline-block;margin-top:9px}
+.health-followup-form{margin-top:12px}
+.health-ticket-report{margin-top:12px;padding:11px;border:1px solid #d8e7f2;border-radius:9px;background:#f4f9fd}
+.health-ticket-facts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:#31536d;font-size:.8rem}
+.health-ticket-facts span{display:inline-flex;align-items:center;gap:6px}
+.health-ticket-facts span:first-child{border-radius:6px;background:#e5eff7;padding:3px 7px;font-weight:690}
+.health-ticket-causes{margin-top:10px;padding-top:9px;border-top:1px solid #dbe8f1;overflow-wrap:anywhere}
+.health-ticket-causes strong{display:flex;align-items:center;gap:7px;color:#245b47;font-size:.88rem}
+.health-ticket-causes svg{flex:none}
+.health-ticket-causes p{margin:5px 0;color:#526b7e;font-size:.8rem}
+.health-ticket-causes ul{margin:5px 0 0;padding-inline-start:20px;font-size:.85rem;color:#244860;white-space:pre-line}
+.health-ticket-causes li+li{margin-top:4px}
+@media(max-width:570px){.health-form-grid{grid-template-columns:minmax(0,1fr)}.health-form-card{padding:10px}}
 @media(max-width:950px){.health-filters{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:650px){
  .health-overview{grid-template-columns:repeat(2,minmax(0,1fr))}

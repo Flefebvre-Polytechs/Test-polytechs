@@ -40,7 +40,7 @@ export function dateToday(){const p=new Intl.DateTimeFormat('sv-SE',{timeZone:'E
 export function dateValid(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
 export function fieldLabel(kind:string,key:string){return key==='score'?'Cotation indicative':flows[kind]?.fields.find(f=>f.key===key)?.label||key;}
 export function dueEvents(r:QRecord){if(closed(r))return [];const events:{record:QRecord;date:string;label:string}[]=[];if(r.due&&!(r.kind==='Audit'&&r.status==='Réalisé'))events.push({record:r,date:r.due,label:flows[r.kind]?.dueLabel||'Échéance'});if(r.kind==='Plans de prévention'&&r.details.end&&r.details.end!==r.due)events.push({record:r,date:r.details.end,label:'Fin d’intervention'});return events;}
-export function validate(r:QRecord,all:QRecord[]=[]):string[]{const errors:string[]=[];const flow=flows[r.kind];if(!flow)return ['Module inconnu.'];if(!r.title.trim())errors.push('Renseignez un intitulé.');if(!flow.states.includes(r.status))errors.push('Le statut est incompatible avec ce module.');if(modules[r.kind]&&r.domain!==modules[r.kind].domain&& !['Réglementation','Gestion documentaire','Amélioration continue'].includes(r.kind))errors.push('Le domaine est incompatible avec ce module.');
+export function validate(r:QRecord,all:QRecord[]=[],hasLinkedHealthAnalysis=false):string[]{const errors:string[]=[];const flow=flows[r.kind];if(!flow)return ['Module inconnu.'];if(!r.title.trim())errors.push('Renseignez un intitulé.');if(!flow.states.includes(r.status))errors.push('Le statut est incompatible avec ce module.');if(modules[r.kind]&&r.domain!==modules[r.kind].domain&& !['Réglementation','Gestion documentaire','Amélioration continue'].includes(r.kind))errors.push('Le domaine est incompatible avec ce module.');
 if(r.due&&!dateValid(r.due))errors.push('Échéance invalide.');if(r.url){try{if(!['http:','https:'].includes(new URL(r.url).protocol))errors.push('Le lien doit utiliser HTTPS ou HTTP.');}catch{errors.push('Le lien du document est invalide.');}}
 for(const f of flow.fields){const v=r.details[f.key]||'';if(v&&f.type==='date'&&!dateValid(v))errors.push(`${f.label} : date invalide.`);if(v&&f.type==='number'&&(!Number.isFinite(Number(v))||Number(v)<0))errors.push(`${f.label} : indiquez un nombre positif ou nul.`);if(v&&f.options&&!f.options.includes(v))errors.push(`${f.label} : valeur invalide.`);}
 const required=[...flow.required];const need=(key:string,label?:string)=>{if(!r.details[key]?.trim())errors.push(`Renseignez ${label||fieldLabel(r.kind,key)}.`);};required.forEach(k=>need(k));
@@ -49,7 +49,13 @@ if(r.kind==='Action'){if(['En cours','À vérifier','Clôturée'].includes(r.sta
 if(['DUERP','Analyse environnementale'].includes(r.kind)&&r.status==='Évalué'){['severity','frequency','controls','evaluated'].forEach(k=>need(k));if(!r.due)errors.push('Planifiez la prochaine révision.');}
 if(r.kind==='Gestion des déchets'&&r.status!=='Prévu'){['quantity','date','treatment','destination'].forEach(k=>need(k));if(r.status==='Dossier complet'&&r.details.dangerous==='Oui')need('bsd');}
 if(r.kind==='Accidents du travail'&&!r.id&&!r.details.eventType)errors.push('Choisissez le type d’événement.');
-if(['Accidents du travail','Situations dangereuses'].includes(r.kind)&&closed(r)){need('immediate');if(r.kind==='Accidents du travail'){need('analysis');if(!healthEventsWithoutDeclarationFields.includes(r.details.eventType)){need('externalDeclaredAt');need('externalReference');}}}
+if(['Accidents du travail','Situations dangereuses'].includes(r.kind)&&closed(r)){
+ need('immediate');
+ if(r.kind==='Accidents du travail'){
+  if(!hasLinkedHealthAnalysis&&!r.details.analysis?.trim())errors.push('Renseignez les causes dans le ticket lié ou dans l’analyse du registre.');
+  if(!healthEventsWithoutDeclarationFields.includes(r.details.eventType)){need('externalDeclaredAt');need('externalReference');}
+ }
+}
 if(r.kind==='Plans de prévention'){
  if(['À valider','Validé','Clôturé'].includes(r.status))errors.push(...pdpDeadlineErrors(r,dateToday()));
  const d=r.details,active=['À valider','Validé','Clôturé'].includes(r.status);

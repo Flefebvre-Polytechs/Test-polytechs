@@ -18,8 +18,9 @@ const stage=(record:QRecord)=>closed(record)?'closed':record.status==='Actions e
 const key=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('fr');
 const formatDate=(date:string)=>date?new Date(date+'T12:00:00').toLocaleDateString('fr-FR'):'—';
 
-export function HealthEventRegister({records,canEdit,canImport,onOpen,onCreate,onExport,onImported}:{
+export function HealthEventRegister({records,canEdit,canImport,hasTicketAnalysis,onOpen,onCreate,onExport,onImported}:{
  records:QRecord[];canEdit:boolean;canImport:boolean;
+ hasTicketAnalysis:(record:QRecord)=>boolean;
  onOpen:(record:QRecord,tab?:'fiche'|'liens')=>void;onCreate:()=>void;
  onExport:(records:QRecord[])=>void;onImported:(message:string)=>void;
 }){
@@ -37,7 +38,7 @@ export function HealthEventRegister({records,canEdit,canImport,onOpen,onCreate,o
   (!ticket||(ticket==='linked')===!!record.details.linkedTicketId)&&
   (!status||record.status===status)&&
   (!attention||attention==='late'&&dueEvents(record).some(event=>event.date<today)||
-   attention==='incomplete'&&validate(record,records).length>0||attention==='unassigned'&&!record.owner)&&
+   attention==='incomplete'&&validate(record,records,hasTicketAnalysis(record)).length>0||attention==='unassigned'&&!record.owner)&&
   (!query||key([record.title,record.owner,record.description,...Object.values(record.details)].join(' ')).includes(query)),
  ).sort((a,b)=>(b.details.date||'').localeCompare(a.details.date||'')||(b.details.time||'').localeCompare(a.details.time||''));
  const page=useListPage(filtered,JSON.stringify([selected,search,type,year,ticket,status,attention]));
