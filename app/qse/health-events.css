@@ -39,6 +39,12 @@
 .health-empty{padding:20px;text-align:center;color:#50697c}
 .health-import-preview{max-height:200px;overflow:auto;padding-inline-start:20px}
 .health-ticket-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.health-followup{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-block:10px;padding:12px;border:1px solid #cfe2d9;border-radius:10px;background:#f0f8f4;color:#214e42}
+.health-followup>svg{flex:none;color:#237658}
+.health-followup>div:nth-child(2){flex:1 1 220px}
+.health-followup p,.health-ticket-preview p{margin:3px 0 0;color:#526b7e;font-size:.82rem;line-height:1.4}
+.health-ticket-preview{display:grid;gap:5px}
+.health-ticket-preview>span{display:inline-flex;align-items:center;gap:6px;justify-self:start;padding:4px 8px;border-radius:6px;background:#eaf3fa;color:#185a85;font-size:.79rem;font-weight:680}
 @media(max-width:950px){.health-filters{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:650px){
  .health-overview{grid-template-columns:repeat(2,minmax(0,1fr))}

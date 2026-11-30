@@ -2,8 +2,8 @@ import {database} from '@/db/raw';
 import {checkOrigin,requireRole} from '@/lib/access';
 import {recordAccess} from '@/lib/record-access';
 import {teamsAllowed} from '@/lib/team-access';
-import {newTicket,type Ticket} from '@/lib/hub';
-import {healthEventKind} from '@/lib/health-events';
+import {labelKey,newTicket,type Ticket} from '@/lib/hub';
+import {healthEventKind,healthTicketLabel} from '@/lib/health-events';
 
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const idValid=(v:unknown):v is string=>typeof v==='string'&&/^[\w-]{1,100}$/.test(v);
@@ -53,8 +53,21 @@ export async function POST(request:Request){
   const snapshot=db.prepare('INSERT INTO record_history (id,record_id,revision,snapshot,saved_at) SELECT ?,?,?,?,? WHERE changes()=1')
    .bind(crypto.randomUUID(),record.id,record.revision,JSON.stringify(record),now);
   const statements=[update,snapshot];
-  if(ticket)statements.push(db.prepare(`INSERT INTO hub_tickets (id,data,revision,created_at,updated_at,author)
-   SELECT ?,?,1,?,?,? WHERE changes()=1`).bind(ticketId,JSON.stringify(ticket),now,now,gate.user!.displayName));
+  if(ticket){
+   const label=healthTicketLabel(typeof details.eventType==='string'?details.eventType:'');
+   const labelNameKey=labelKey(label);
+   const justLinked=`EXISTS (SELECT 1 FROM records WHERE id=? AND revision=? AND details->>'$.linkedTicketId'=?)`;
+   const linkParams=[record.id,record.revision+1,ticketId];
+   // Use the catalog entry if it already exists. The event type fixes the label name.
+   statements.push(db.prepare(`INSERT INTO ticket_labels (id,kind,category,name,name_key,created_at)
+    SELECT ?,'topic','Sécurité',?,?,? WHERE ${justLinked}
+    ON CONFLICT(kind,category,name_key) DO UPDATE SET deleted_at=NULL,deleted_by=NULL
+    WHERE ticket_labels.deleted_at IS NOT NULL`).bind(crypto.randomUUID(),label,labelNameKey,now,...linkParams));
+   statements.push(db.prepare(`INSERT INTO hub_tickets (id,data,revision,created_at,updated_at,author)
+    SELECT ?,json_set(?,'$.topicTags',json_array(id)),1,?,?,? FROM ticket_labels
+    WHERE kind='topic' AND category='Sécurité' AND name_key=? AND ${justLinked}`)
+    .bind(ticketId,JSON.stringify(ticket),now,now,gate.user!.displayName,labelNameKey,...linkParams));
+  }
   const result=await db.batch(statements);
   if(!result[0].meta.changes)return respond({error:'Le rattachement a changé. Rechargez la fiche.'},409);
   return respond({ticketId,revision:record.revision+1});

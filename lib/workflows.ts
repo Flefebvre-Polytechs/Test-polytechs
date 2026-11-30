@@ -1,5 +1,5 @@
 import {pdpDeadlineErrors} from './prevention-rules';
-import { modules, type Field } from './modules';
+import {healthEventsWithoutDeclarationFields,modules,type Field} from './modules';
 export type QRecord={id?:string;title:string;kind:string;domain:string;status:string;priority:string;owner:string;due:string;description:string;url:string;details:Record<string,string>;created?:string;updated?:string;revision?:number;sourceId?:string};
 type Workflow={noun:string;states:string[];closed:string[];dueLabel:string;columns:string[];required:string[];fields:Field[];tip?:string};
 const f=(key:string,label:string,type?:string,options?:string[]):Field=>({key,label,type,options});
@@ -48,7 +48,8 @@ if(r.status!==flow.states[0]&&!r.owner.trim())errors.push('Attribuez un responsa
 if(r.kind==='Action'){if(['En cours','À vérifier','Clôturée'].includes(r.status)&&!r.due)errors.push('Une action engagée doit avoir une échéance.');if(['À vérifier','Clôturée'].includes(r.status))need('result');if(r.status==='Clôturée'){['verifiedBy','verifiedDate','effectiveness'].forEach(k=>need(k));}}
 if(['DUERP','Analyse environnementale'].includes(r.kind)&&r.status==='Évalué'){['severity','frequency','controls','evaluated'].forEach(k=>need(k));if(!r.due)errors.push('Planifiez la prochaine révision.');}
 if(r.kind==='Gestion des déchets'&&r.status!=='Prévu'){['quantity','date','treatment','destination'].forEach(k=>need(k));if(r.status==='Dossier complet'&&r.details.dangerous==='Oui')need('bsd');}
-if(['Accidents du travail','Situations dangereuses'].includes(r.kind)&&closed(r)){need('immediate');if(r.kind==='Accidents du travail'){need('analysis');if(!['Premier soin','Accident d’entreprise extérieure'].includes(r.details.eventType)){need('externalDeclaredAt');need('externalReference');}}}
+if(r.kind==='Accidents du travail'&&!r.id&&!r.details.eventType)errors.push('Choisissez le type d’événement.');
+if(['Accidents du travail','Situations dangereuses'].includes(r.kind)&&closed(r)){need('immediate');if(r.kind==='Accidents du travail'){need('analysis');if(!healthEventsWithoutDeclarationFields.includes(r.details.eventType)){need('externalDeclaredAt');need('externalReference');}}}
 if(r.kind==='Plans de prévention'){
  if(['À valider','Validé','Clôturé'].includes(r.status))errors.push(...pdpDeadlineErrors(r,dateToday()));
  const d=r.details,active=['À valider','Validé','Clôturé'].includes(r.status);

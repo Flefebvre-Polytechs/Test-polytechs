@@ -1,8 +1,8 @@
 'use client';
 
 import {useState} from 'react';
-import {Link2,Plus} from 'lucide-react';
-import {healthImportYear,type HealthImportRow} from '@/lib/health-events';
+import {CheckCircle2,Link2,Plus,Tag} from 'lucide-react';
+import {healthImportYear,healthTicketLabel,type HealthImportRow} from '@/lib/health-events';
 import {readHealthWorkbook} from '@/lib/health-workbook';
 import type {QRecord} from '@/lib/workflows';
 
@@ -55,14 +55,17 @@ export function HealthEventImport({onImported}:{onImported:(message:string)=>voi
  </details>;
 }
 
-export function HealthEventTicket({record,canEdit,locked,onBusy,onLinked}:{
- record:QRecord;canEdit:boolean;locked:boolean;onBusy:(busy:boolean)=>void;onLinked:(ticketId:string,revision:number)=>void;
+export function HealthEventTicket({record,canEdit,canCreate,locked,onBusy,onLinked,onLater}:{
+ record:QRecord;canEdit:boolean;canCreate:boolean;locked:boolean;onBusy:(busy:boolean)=>void;
+ onLinked:(ticketId:string,revision:number)=>void;onLater?:()=>void;
 }){
  const [mode,setMode]=useState<'create'|'link'|'replace'|'unlink'|null>(null),[value,setValue]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const linked=record.details.linkedTicketId;
+ const label=healthTicketLabel(record.details.eventType||'');
  function choose(next:typeof mode){
-  setMode(next);setValue('');setError('');
+  const date=record.details.date?.split('-').reverse().join('/');
+  setMode(next);setValue(next==='create'?'Suivi sécurité · '+label+(date?' · '+date:''):'');setError('');
  }
  async function save(){
   if(!mode||locked||busy||(mode!=='unlink'&&!value.trim()))return;
@@ -85,14 +88,24 @@ export function HealthEventTicket({record,canEdit,locked,onBusy,onLinked}:{
  const confirmLabels={create:'Créer le ticket',link:'Rattacher le ticket',replace:'Remplacer le lien',unlink:'Dissocier le ticket'};
  return <section className="linked-panel">
   <h3>Ticket de suivi</h3>
+  {!linked&&canCreate&&onLater&&<div className="health-followup">
+   <CheckCircle2 size={21} aria-hidden="true"/>
+   <div><strong>Événement enregistré</strong><p>Ouvrez un ticket pour lancer le suivi dans le service QSSE.</p></div>
+   <div className="health-ticket-bar">
+    <button type="button" className="outline" disabled={locked||busy} onClick={onLater}>Plus tard</button>
+    {mode!=='create'&&<button type="button" className="primary" disabled={locked||busy} onClick={()=>choose('create')}>
+     <Plus size={16}/> Préparer un ticket
+    </button>}
+   </div>
+  </div>}
   <div className="health-ticket-bar">
-   {linked&&<a className="outline" href={'/tickets?id='+encodeURIComponent(linked)} target="_blank" rel="noreferrer"><Link2 size={17}/> Ouvrir le ticket</a>}
+   {linked&&<a className="primary" href={'/tickets?id='+encodeURIComponent(linked)} target="_blank" rel="noreferrer"><Link2 size={17}/> Ouvrir le ticket</a>}
    {canEdit&&(linked?<>
     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('replace')}>Remplacer le lien</button>
     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('unlink')}>Dissocier</button>
    </>:<>
     <button type="button" className="outline" disabled={locked||busy} onClick={()=>choose('link')}><Link2 size={16}/> Rattacher un ticket</button>
-    <button type="button" className="primary" disabled={locked||busy} onClick={()=>choose('create')}><Plus size={16}/> Créer un ticket lié</button>
+    {canCreate&&!onLater&&mode!=='create'&&<button type="button" className="primary" disabled={locked||busy} onClick={()=>choose('create')}><Plus size={16}/> Préparer un ticket</button>}
    </>)}
   </div>
   {!linked&&!canEdit&&<p>Aucun ticket rattaché.</p>}
@@ -100,7 +113,10 @@ export function HealthEventTicket({record,canEdit,locked,onBusy,onLinked}:{
    {mode==='unlink'?<p>Le ticket reste dans l’espace Tickets et son lien sera retiré de cette fiche.</p>:<label>{mode==='create'?'Intitulé du ticket':'Lien ou identifiant du ticket'}
     <input autoFocus value={value} maxLength={mode==='create'?200:500} onChange={event=>setValue(event.target.value)} disabled={busy||locked}/>
    </label>}
-   {mode==='create'&&<p>Le ticket est partagé avec l’équipe QSSE. Saisis un intitulé sans nom ni détail médical.</p>}
+   {mode==='create'&&<div className="health-ticket-preview">
+    <span><Tag size={15} aria-hidden="true"/> Sécurité · {label}</span>
+    <p>Le ticket est partagé avec le service QSSE. Utilisez un intitulé sans nom ni détail médical.</p>
+   </div>}
    <div className="health-ticket-bar">
     <button type="button" className="outline" disabled={busy} onClick={()=>choose(null)}>Annuler</button>
     <button type="button" className="primary" disabled={locked||busy||(mode!=='unlink'&&!value.trim())} onClick={()=>void save()}>

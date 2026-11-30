@@ -8,6 +8,7 @@ import {WorkspaceNav} from '@/components/hub-layout';
 import {GmaoOverview} from '@/components/gmao-overview';
 import {DashboardOverview} from '@/components/dashboard-overview';
 import {DashboardCover} from './dashboard-cover';
+import {BirdPyramidWidget} from './bird-pyramid';
 import {DashboardToolbar,dashboardZoom} from './dashboard-toolbar';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {WidgetAppearance,CustomContent} from '@/components/widget-customizer';
@@ -71,6 +72,7 @@ useEffect(()=>{
  return()=>document.removeEventListener('keydown',escape);
 },[expanded]);
 const unit=data?.scope||'',board=draft||(data?.id===selected?data.board:undefined),today=parisToday(),stats=actionSummary(data?.actions||[],today,year),editable=account.role==='admin'||account.role==='editor'&&editableTeams.includes(activeTeam),team=teams.find(t=>t.id===activeTeam),teamBoards=boards.filter(b=>b.team_id===activeTeam),boardIndex=teamBoards.findIndex(b=>b.id===selected);
+const pyramid=activeTeam==='direction'||activeTeam==='qsse'?<BirdPyramidWidget refresh={tick}/>:null;
 function selectBoard(id:string,teamId=activeTeam){
  if(id!==selected)setData(null);
  setSelected(id);
@@ -209,6 +211,7 @@ return <div className="team-workspace dashboard-workspace">
     onFocusCapture={playing?()=>setPlaying(false):undefined} onPointerDownCapture={playing?()=>setPlaying(false):undefined}>
    {!selected&&team&&<>
     <DashboardCover team={team} title={team.name} activity={activeTeam!=='maintenance'}/>
+    {pyramid}
     {activeTeam==='maintenance'?<GmaoOverview refresh={tick}/>:<DashboardOverview key={activeTeam}
      teamId={activeTeam} teamName={team.name} teams={teams} refresh={tick}/>}
     {teamBoards.length>0&&<section className="dashboard-team-boards">
@@ -220,6 +223,7 @@ return <div className="team-workspace dashboard-workspace">
    </>}
 {data&&board&&<>
 {draft&&<div className="board-title-editor"><label>Nom du tableau<input className="board-title-input" disabled={busy} maxLength={100} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label></div>}<DashboardCover team={data.team} title={board.title} activity={!draft&&showOverview&&activeTeam!=='maintenance'} custom={!!board.widgets.length}/>
+{!draft&&pyramid}
 {draft&&!preview&&<div className="board-builder"><label>Colonnes <select disabled={busy} value={draft.columns||3} onChange={e=>setDraft({...draft,columns:Number(e.target.value)})}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label><label>Fond du tableau <input type="color" disabled={busy} value={draft.background||'#ffffff'} onChange={e=>setDraft({...draft,background:e.target.value})}/></label><label>Espacement <input type="range" min={8} max={40} step={1} disabled={busy} value={draft.gap||18} onChange={e=>setDraft({...draft,gap:Number(e.target.value)})}/></label><label>Équipe <select disabled={busy} value={targetTeam} onChange={e=>setTargetTeam(e.target.value)}>{teams.filter(t=>account.role==='admin'||editableTeams.includes(t.id)).map(t=><option key={t.id} value={t.id}>{t.name} · rang {t.rank}</option>)}</select></label><label>Ajouter un bloc <select value={addType} onChange={e=>setAddType(e.target.value as Widget['type'])}>{Object.entries(widgetLabels).filter(([k])=>!['risks','priorities','actions','program','team'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="outline" disabled={busy||draft.widgets.length>=60} onClick={()=>setDraft({...draft,widgets:[...draft.widgets,newWidget(addType)]})}><Plus size={16}/> Ajouter</button><span>Glissez les blocs par leur poignée ou utilisez les flèches. Les modifications s’appliquent uniquement à ce tableau.</span>{removed&&<button className="outline" disabled={busy||draft.widgets.length>=60} onClick={()=>{const widgets=[...draft.widgets];widgets.splice(Math.min(removed.i,widgets.length),0,removed.w);setDraft({...draft,widgets});setRemoved(null)}}>Rétablir le dernier bloc retiré</button>}</div>}{!draft&&<div id="dashboard-activity" hidden={!showOverview}>
  {showOverview&&(activeTeam==='maintenance'?<GmaoOverview refresh={tick}/>:<DashboardOverview key={activeTeam}
   teamId={activeTeam} teamName={data.team.name} teams={teams} refresh={tick}/>)}

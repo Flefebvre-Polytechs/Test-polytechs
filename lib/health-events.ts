@@ -15,3 +15,18 @@ export type HealthImportRow={
 export function normalizeHealthIdentity(value:string){
  return value.normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]/gu,'');
 }
+
+const eventTypesByKey=new Map<string,HealthEventType>([
+ ...healthEventTypes.map(type=>[normalizeHealthIdentity(type),type] as const),
+ ['ata','Accident avec arrêt'],['atsa','Accident sans arrêt'],
+ ['1ersoin','Premier soin'],['atj','Accident de trajet'],
+ ['presquaccident','Presque-accident'],
+]);
+
+export function classifyHealthEvent(value:string){
+ return eventTypesByKey.get(normalizeHealthIdentity(value));
+}
+
+export function healthTicketLabel(eventType:string){
+ return classifyHealthEvent(eventType)??'Événement SSE';
+}

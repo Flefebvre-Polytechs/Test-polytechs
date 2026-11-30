@@ -28,7 +28,18 @@ export function normalizeEmbedUrl(value:string){
 export function validMeasurement(m:Measurement){return typeof m.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(m.date)&&!Number.isNaN(Date.parse(m.date))&&new Date(m.date).toISOString().slice(0,10)===m.date&&typeof m.value==='string'&&m.value.trim()!==''&&m.value.length<=120&&Number.isFinite(Number(m.value.replace(',','.')))&&typeof m.text==='string'&&m.text.length<=4000}
 export function indicatorMeasurements(w:Widget):Measurement[]{const rows=[...(w.measurements||[])];const legacy={date:w.date,value:w.value,text:w.text};if(validMeasurement(legacy)&&!rows.some(m=>m.date===legacy.date))rows.push(legacy);return rows.sort((a,b)=>a.date.localeCompare(b.date))}
 export function recordMeasurement(w:Widget,m:Measurement){const rows=indicatorMeasurements(w).filter(r=>r.date!==m.date);rows.push({date:m.date,value:m.value,text:m.text});w.measurements=rows.sort((a,b)=>a.date.localeCompare(b.date));const latest=w.measurements.at(-1)!;w.value=latest.value;w.date=latest.date;w.text=latest.text}
-export function periodMeasurements(w:Widget,months:number,today=parisToday()){const end=new Date(today+'T12:00:00Z'),start=new Date(end);start.setUTCDate(1);start.setUTCMonth(start.getUTCMonth()-months);const last=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();start.setUTCDate(Math.min(end.getUTCDate(),last));const from=start.toISOString().slice(0,10);return indicatorMeasurements(w).filter(m=>m.date>=from&&m.date<=today)}
+export function monthsBefore(today:string,months:number){
+ const end=new Date(today+'T12:00:00Z'),start=new Date(end);
+ start.setUTCDate(1);
+ start.setUTCMonth(start.getUTCMonth()-months);
+ const last=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
+ start.setUTCDate(Math.min(end.getUTCDate(),last));
+ return start.toISOString().slice(0,10);
+}
+export function periodMeasurements(w:Widget,months:number,today=parisToday()){
+ const from=monthsBefore(today,months);
+ return indicatorMeasurements(w).filter(m=>m.date>=from&&m.date<=today);
+}
 
 export function numericTarget(value:string){const trimmed=value.trim();if(!trimmed)return undefined;const n=Number(trimmed.replace(',','.'));return Number.isFinite(n)?n:undefined}
 export function targetReached(value:number,target:number,direction:Widget['targetDirection']='at-least'){return direction==='at-most'?value<=target:value>=target}

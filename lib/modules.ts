@@ -1,4 +1,11 @@
-export const healthEventTypes=['Premier soin','Accident avec arrêt','Accident sans arrêt','Accident de trajet','Accident d’entreprise extérieure'] as const;
+export const healthEventTypes=[
+ 'Accident avec arrêt','Accident sans arrêt','Premier soin','Presque-accident','Situation dangereuse',
+ 'Accident de trajet','Accident d’entreprise extérieure',
+] as const;
+export const healthObservationTypes:readonly string[]=['Presque-accident','Situation dangereuse'];
+export const healthEventsWithoutDeclarationFields:readonly string[]=[
+ 'Premier soin',...healthObservationTypes,'Accident d’entreprise extérieure',
+];
 
 export type Field={key:string;label:string;type?:string;options?:string[]};
 export const modules:Record<string,{domain:string;intro:string;fields:Field[]}>= {
