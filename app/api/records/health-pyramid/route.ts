@@ -16,12 +16,14 @@ export async function GET(request:Request){
   const includesHazardRegister=canRead({kind:'Situations dangereuses'});
   const kinds=includesHazardRegister?[healthEventKind,'Situations dangereuses','Incident']:[healthEventKind];
   const today=parisToday(),{previous}=birdPeriodBounds(today);
-  // The dashboard receives only counts. Personal details stay in the register.
-  const {results}=await database().prepare(`SELECT kind,details->>'$.eventType' AS eventType,details->>'$.date' AS date
+  // Recent items link to the protected record and carry only category and occurrence date/time.
+  const {results}=await database().prepare(`SELECT id,kind,source_id,created,
+   details->>'$.eventType' AS eventType,details->>'$.date' AS date,details->>'$.time' AS time
    FROM records WHERE kind IN (SELECT value FROM json_each(?))
    AND CASE WHEN json_valid(details) THEN details->>'$.date' BETWEEN ? AND ? ELSE 0 END`)
-   .bind(JSON.stringify(kinds),previous.from,today).all<{kind:string;date:string|null;eventType:string|null}>();
-  return respond(summarizeBirdEvents(results,today,includesHazardRegister));
+   .bind(JSON.stringify(kinds),previous.from,today)
+   .all<{id:string;kind:string;source_id:string;created:string;date:string|null;time:string|null;eventType:string|null}>();
+  return respond(summarizeBirdEvents(results.filter(canRead),today,includesHazardRegister));
  }catch(error){
   console.error('Pyramide de Bird',error);
   return respond({error:'La pyramide de Bird est temporairement indisponible.'},503);

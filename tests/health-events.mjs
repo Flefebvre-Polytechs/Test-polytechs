@@ -47,7 +47,7 @@ const deps={'@/db/raw':{database:()=>db},'@/lib/health-events':events,'@/lib/hub
  '@/lib/access':{checkOrigin:request=>request.headers.get('origin')==='https://example.test',
   requireRole:async(request,role)=>user.role==='reader'||role==='admin'&&user.role!=='admin'
    ?{error:Response.json({}, {status:403})}:{user}},
- '@/lib/record-access':{recordAccess:async()=>({kind})=>kind==='Accidents du travail'?accessHealth:accessHazards},
+ '@/lib/record-access':{recordAccess:async()=>({id,kind})=>id!=='inaccessible'&&(kind==='Accidents du travail'?accessHealth:accessHazards)},
  '@/lib/team-access':{teamsAllowed:async()=>accessTickets},
 };
 const importer=load('app/api/records/health-import/route.ts',deps);
@@ -156,5 +156,29 @@ try{
  const limited=await (await getPyramid()).json();
  assert.equal(limited.periods.year.counts.hazard,1);
  assert.equal(limited.includesHazardRegister,false);
- console.log('Événements SSE : reprise et ticket lié étiqueté, cinq niveaux, périodes calendaires et glissantes, droits et confidentialité vérifiés.');
+ assert.deepEqual(limited.recent.events,[]);
+
+ accessHazards=true;
+ for(const [id,date,eventType,time,kind='Accidents du travail'] of [
+  ['recent-trip','2026-11-17','ATJ','14:00'],['recent-aid','2026-11-17','1er soin','08:05'],
+  ['unclassified','2026-11-16','','Détail médical confidentiel'],
+  ['older-today','2026-11-17','ATSA','08:05'],
+  ['recent-legacy','2026-11-10','','','Incident'],
+  ['too-old','2026-11-09','ATA','12:00'],['inaccessible','2026-11-17','','15:00','Situations dangereuses'],
+ ])sample.run(id,kind,JSON.stringify({date,eventType,time,person:'Personne confidentielle'}));
+ sqlite.prepare('UPDATE records SET created=? WHERE id=?').run('2026-11-17T12:00:00Z','recent-aid');
+ sqlite.prepare('UPDATE records SET created=? WHERE id=?').run('2026-11-17T10:00:00Z','older-today');
+ const week=(await (await getPyramid()).json()).recent;
+ assert.equal(week.from,'2026-11-10');
+ assert.equal(week.to,'2026-11-17');
+ assert.deepEqual(week.events,[
+  {id:'recent-trip',date:'2026-11-17',time:'14:00',type:'Accident de trajet'},
+  {id:'recent-aid',date:'2026-11-17',time:'08:05',type:'Premier soin',level:'first-aid'},
+  {id:'older-today',date:'2026-11-17',time:'08:05',type:'Accident sans arrêt',level:'atsa'},
+  {id:'hazards-register',date:'2026-11-17',time:'',type:'Situation dangereuse',level:'hazard'},
+  {id:'unclassified',date:'2026-11-16',time:'',type:'Type à compléter'},
+  {id:'recent-legacy',date:'2026-11-10',time:'',type:'Situation dangereuse',level:'hazard'},
+ ]);
+ assert.equal(bird.summarizeBirdEvents([],'2026-01-04',true).recent.from,'2025-12-28');
+ console.log('Événements SSE : ticket étiqueté, pyramide, périodes, liste des événements de J−7, droits et confidentialité vérifiés.');
 }finally{sqlite.close()}

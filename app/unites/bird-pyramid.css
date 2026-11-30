@@ -54,10 +54,10 @@
 }
 .bird-periods button:hover { background: #e7f1fa; }
 .bird-periods button[aria-pressed=true] { background: #fff; border-color: #c6daea; color: #07578d; box-shadow: 0 1px 3px #14395418; }
-.bird-periods button:focus-visible,.bird-links a:focus-visible { outline: 2px solid #1176b4; outline-offset: 2px; }
+.bird-periods button:focus-visible,.bird-links a:focus-visible,.bird-recent-link:focus-visible { outline: 2px solid #1176b4; outline-offset: 2px; }
 .bird-content {
  display: grid;
- grid-template-columns: minmax(0, 1.7fr) minmax(0, .8fr);
+ grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
  gap: clamp(13px, 3.3cqi, 38px);
  align-items: center;
  padding: clamp(14px, 3cqi, 26px);
@@ -97,11 +97,11 @@
  clip-path: polygon(5% 0,95% 0,100% 100%,0 100%);
  content: '';
 }
-.bird-tier[data-tier=ata] { --bird-width: 42%; --bird-tier-start: #8a243f; --bird-tier-end: #ac3648; }
-.bird-tier[data-tier=atsa] { --bird-width: 56%; --bird-tier-start: #984214; --bird-tier-end: #b8501c; }
-.bird-tier[data-tier=first-aid] { --bird-width: 70%; --bird-tier-start: #f3a054; --bird-tier-end: #f7bf75; --bird-tier-ink: #472510; }
-.bird-tier[data-tier=near-miss] { --bird-width: 84%; --bird-tier-start: #eccc5e; --bird-tier-end: #f7df88; --bird-tier-ink: #48380f; }
-.bird-tier[data-tier=hazard] { --bird-width: 98%; --bird-tier-start: #514187; --bird-tier-end: #6b4d9c; }
+.bird-content [data-tier=ata] { --bird-width: 42%; --bird-tier-start: #8a243f; --bird-tier-end: #ac3648; }
+.bird-content [data-tier=atsa] { --bird-width: 56%; --bird-tier-start: #984214; --bird-tier-end: #b8501c; }
+.bird-content [data-tier=first-aid] { --bird-width: 70%; --bird-tier-start: #f3a054; --bird-tier-end: #f7bf75; --bird-tier-ink: #472510; }
+.bird-content [data-tier=near-miss] { --bird-width: 84%; --bird-tier-start: #eccc5e; --bird-tier-end: #f7df88; --bird-tier-ink: #48380f; }
+.bird-content [data-tier=hazard] { --bird-width: 98%; --bird-tier-start: #514187; --bird-tier-end: #6b4d9c; }
 .bird-tier-label { min-width: 0; display: grid; gap: 2px; line-height: 1.16; font-size: .8rem; font-weight: 690; }
 .bird-tier-code { font-size: .68rem; letter-spacing: .07em; }
 .bird-tier strong { flex: none; font-size: clamp(1.24rem, 3.1cqi, 1.75rem); line-height: 1.1; font-weight: 740; font-variant-numeric: tabular-nums; }
@@ -111,6 +111,40 @@
 .bird-total span,.bird-other { color: var(--bird-muted); font-size: .86rem; }
 .bird-other { display: flex; align-items: baseline; gap: 7px; }
 .bird-other strong { color: var(--bird-ink); }
+.bird-recent { padding-top: 12px; border-top: 1px solid var(--bird-line); }
+.bird-recent-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.bird-recent-header h3 { margin: 0; font-size: .94rem; font-weight: 700; }
+.bird-recent-header p { margin: 3px 0 0; color: var(--bird-muted); font-size: .76rem; }
+.bird-recent-window { flex: none; padding: 3px 7px; border-radius: 6px; background: #e9f3fc; color: #155781; font-size: .74rem; font-weight: 680; }
+.bird-recent-list {
+ display: grid;
+ gap: 4px;
+ max-height: 247px;
+ margin: 8px 0 0;
+ padding: 4px;
+ overflow-y: auto;
+ list-style: none;
+}
+.bird-recent-link {
+ display: grid;
+ grid-template-columns: 8px minmax(0,1fr) auto 15px;
+ align-items: center;
+ gap: 8px;
+ min-height: 43px;
+ padding: 5px 7px;
+ border: 1px solid var(--bird-line);
+ border-radius: 8px;
+ background: #f7fafc;
+ color: var(--bird-ink);
+ font-size: .79rem;
+}
+.bird-recent-link:hover { border-color: #b7d2e7; background: #edf5fb; }
+.bird-recent-link strong { font-weight: 650; overflow-wrap: anywhere; }
+.bird-recent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bird-tier-start,#718596); }
+.bird-recent-link time { display: grid; gap: 2px; text-align: right; font-size: .75rem; line-height: 1.2; color: var(--bird-muted); }
+.bird-recent-link small { font-size: .69rem; }
+.bird-recent-link svg,.bird-recent-empty { color: var(--bird-muted); }
+.bird-recent-empty { margin: 9px 0 0; padding: 9px; border: 1px dashed var(--bird-line); border-radius: 8px; font-size: .79rem; }
 .bird-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .bird-links a { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 8px; border: 1px solid var(--bird-line); border-radius: 7px; color: #155781; font-size: .78rem; font-weight: 650; }
 .bird-links a:hover { background: #edf5fb; }
