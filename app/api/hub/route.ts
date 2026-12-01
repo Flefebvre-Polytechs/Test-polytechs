@@ -3,7 +3,8 @@ import {visibleNotifications} from '@/lib/notification-access';
 import {gmaoTicketContributor,gmaoTicketReader} from '@/lib/gmao-server';
 import {database} from '@/db/raw';
 import {checkOrigin,requireRole,type Account} from '@/lib/access';
-import {auditAnswerError,auditCompletionError,auditQuestionType,ticketError,routineError,communicationError,occurrenceDates,validDate,todayParis,newTicket,type DashboardTicket,type DashboardTicketStats,type Routine,type Run,type Ticket} from '@/lib/hub';
+import {auditAnswerError,auditCompletionError,auditQuestionType,ticketError,ticketLinkError,ticketLinkConflict,routineError,communicationError,occurrenceDates,validDate,todayParis,newTicket,type DashboardTicket,type DashboardTicketStats,type Routine,type Run,type Ticket,type RelatedTicket,type TicketRelations} from '@/lib/hub';
+import {storedTicketRating,ticketRatingError} from '@/lib/ticket-rating';
 import {teamContentVisible,accessibleTeams,someTeamAllowed,teamsAllowed} from '@/lib/team-access';
 const fail=(error:string,status=400)=>Response.json({error},{status});
 const ok=(v:unknown)=>Response.json(v,{headers:{'Cache-Control':'no-store'}});
@@ -12,7 +13,7 @@ const tables={ticket:'hub_tickets',routine:'hub_routines',communication:'hub_com
 async function recipients(ids:unknown){if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)return false;const users=(await database().prepare('SELECT id FROM users').all()).results;return ids.every(id=>users.some(u=>u.id===id))}
 async function notify(ids:string[],title:string,href:string){if(!ids.length)return '';try{const db=database();await db.batch([...new Set(ids)].map(id=>db.prepare('INSERT INTO hub_notifications (id,user_id,title,href,seen,created_at) VALUES (?,?,?,?,0,?)').bind(crypto.randomUUID(),id,title,href,new Date().toISOString())));return ''}catch(e){console.error(e);return 'Enregistrement réussi, mais les notifications n’ont pas pu être créées. Utilisez « Notifier » pour réessayer.'}}
 
-async function saveTicket(db:D1Database,mutation:D1PreparedStatement,id:string,ticket:Ticket,now:string,previous?:Ticket){
+async function saveTicket(db:D1Database,mutation:D1PreparedStatement,id:string,ticket:Ticket,now:string,previous?:Ticket,parentMutation?:D1PreparedStatement){
  const labelsError=await ticketLabelError(ticket,previous);
  if(labelsError)return {error:fail(labelsError)} as const;
  const priorPilots=new Map((previous?.actions??[]).map(action=>[action.id,action.pilot]));
@@ -39,14 +40,36 @@ async function saveTicket(db:D1Database,mutation:D1PreparedStatement,id:string,t
  for(const userId of new Set([ticket.pilot,...ticket.responsibles].filter(Boolean))){
   if(!assignedIds.includes(userId))notices.push({id:crypto.randomUUID(),userId,title:ticketTitle,href});
  }
- let result;
+ const statements=[mutation];
  if(notices.length){
   // The ticket and its notifications are committed together. A stale revision creates no alerts.
-  [result]=await db.batch([mutation,db.prepare(`INSERT INTO hub_notifications (id,user_id,title,href,seen,created_at)
+  statements.push(db.prepare(`INSERT INTO hub_notifications (id,user_id,title,href,seen,created_at)
    SELECT value->>'id',value->>'userId',value->>'title',value->>'href',0,?
-   FROM json_each(?) WHERE changes()=1`).bind(now,JSON.stringify(notices))]);
- }else result=await mutation.run();
+   FROM json_each(?) WHERE changes()=1`).bind(now,JSON.stringify(notices)));
+ }
+ if(parentMutation)statements.push(parentMutation);
+ const [result]=statements.length>1?await db.batch(statements):[await mutation.run()];
  return {changed:!!result.meta.changes,actionNotifications:assignments.length} as const;
+}
+
+async function ticketRelations(db:D1Database,user:Account,ticket:Ticket):Promise<TicketRelations>{
+ const parentId=ticket.parentAction?.ticketId;
+ const childIds=ticket.actions?.flatMap(action=>action.childTicketId?[action.childTicketId]:[])??[];
+ const ids=parentId?[parentId,...childIds]:childIds;
+ if(!ids.length)return {parent:null,children:[]};
+ const [rows,allowed]=await Promise.all([
+  db.prepare('SELECT id,data FROM hub_tickets WHERE id IN (SELECT value FROM json_each(?))')
+   .bind(JSON.stringify(ids)).all<{id:string;data:string}>(),
+  accessibleTeams(user),
+ ]);
+ const visible=new Map<string,RelatedTicket>();
+ for(const row of rows.results){
+  const data=JSON.parse(row.data) as Ticket;
+  if(teamContentVisible(allowed,data.teams,user.role==='admin')||data.gmaoOrderId&&await gmaoTicketReader(user,row.id)){
+   visible.set(row.id,{id:row.id,title:data.title,status:data.archivedAt?'Archivé':data.status});
+  }
+ }
+ return {parent:visible.get(parentId??'')??null,children:childIds.flatMap(id=>visible.get(id)??[])};
 }
 
 export async function GET(req:Request){try{const gate=await requireRole(req);if(gate.error)return gate.error;const db=database(),q=new URL(req.url).searchParams,scope=q.get('scope')||'meta',contextTeam=q.get('team')||'';if(contextTeam&&['tickets','ticket','communications','routines','run','audit-history'].includes(scope)&&!(await accessibleTeams(gate.user!)).has(contextTeam))return fail('Accès à cette équipe non autorisé.',403);
@@ -83,7 +106,20 @@ if(scope==='overview-stats'){
  priorities.sort((a,b)=>rank(a)-rank(b)||(a.due||'9999').localeCompare(b.due||'9999'));
  return ok({counts,totals,recent,shown:recent.length,priorities:priorities.slice(0,6),updatedAt:new Date().toISOString()});
 }
-if(scope==='ticket'){const row=await db.prepare('SELECT * FROM hub_tickets WHERE id=?').bind(q.get('id')||'').first();if(!row)return fail('Ticket introuvable.',404);if(contextTeam&&!JSON.parse((row as any).data).teams?.includes(contextTeam))return fail('Ce ticket ne concerne pas cette équipe.',404);if(!await someTeamAllowed(gate.user!,JSON.parse((row as any).data).teams||[])&&!await gmaoTicketReader(gate.user!,String(row.id)))return fail('Accès au ticket non autorisé.',403);const [comments,files]=await Promise.all([db.prepare('SELECT * FROM hub_comments WHERE ticket_id=? ORDER BY created_at,id').bind(row.id).all(),db.prepare('SELECT * FROM hub_files WHERE ticket_id=? ORDER BY created_at,id').bind(row.id).all()]);return ok({ticket:parse(row),comments:comments.results,files:files.results,gmaoContributor:await gmaoTicketContributor(gate.user!,String(row.id)),gmaoDataContributor:await gmaoTicketContributor(gate.user!,String(row.id),'contribute')})}
+if(scope==='ticket'){
+ const row=await db.prepare('SELECT * FROM hub_tickets WHERE id=?').bind(q.get('id')||'').first<{id:string;data:string}>();
+ if(!row)return fail('Ticket introuvable.',404);
+ const data=JSON.parse(row.data) as Ticket;
+ const user=gate.user!;
+ if(contextTeam&&!data.teams?.includes(contextTeam))return fail('Ce ticket ne concerne pas cette équipe.',404);
+ if(!await someTeamAllowed(user,data.teams||[])&&!await gmaoTicketReader(user,row.id))return fail('Accès au ticket non autorisé.',403);
+ const [comments,files,relations,gmaoContributor,gmaoDataContributor]=await Promise.all([
+  db.prepare('SELECT * FROM hub_comments WHERE ticket_id=? ORDER BY created_at,id').bind(row.id).all(),
+  db.prepare('SELECT * FROM hub_files WHERE ticket_id=? ORDER BY created_at,id').bind(row.id).all(),
+  ticketRelations(db,user,data),gmaoTicketContributor(user,row.id),gmaoTicketContributor(user,row.id,'contribute'),
+ ]);
+ return ok({ticket:{...row,data},comments:comments.results,files:files.results,relations,gmaoContributor,gmaoDataContributor});
+}
 if(scope==='run'){const id=q.get('id')||'',date=q.get('date')||'';if(!validDate(date))return fail('Date invalide.');const routine=await db.prepare('SELECT * FROM hub_routines WHERE id=?').bind(id).first<any>();if(!routine)return fail('Routine introuvable.',404);if(contextTeam&&!JSON.parse(routine.data).teams?.includes(contextTeam))return fail('Cette routine ne concerne pas cette équipe.',404);if(!await someTeamAllowed(gate.user!,JSON.parse(routine.data).teams||[]))return fail('Accès à la routine non autorisé.',403);const run=await db.prepare('SELECT * FROM hub_runs WHERE id=?').bind(id+':'+date).first();if(!run&&JSON.parse(routine.data).archivedAt)return fail('Compte rendu introuvable.',404);const tickets=[];
  if(run){
   const allowed=await accessibleTeams(gate.user!);
@@ -119,7 +155,13 @@ if(scope==='tickets'||scope==='communications'){
   clauses.push(`EXISTS (SELECT 1 FROM json_each(data,'$.teams') WHERE value IN (${ids.map(()=>'?').join(',')}))`);params.push(...ids);
   if(!allowed.has('rh'))clauses.push("NOT EXISTS (SELECT 1 FROM json_each(data,'$.teams') WHERE value='rh')");
  }
- if(scope==='tickets'){clauses.push("(COALESCE(json_extract(data,'$.archivedAt'),'')!='')=?");params.push(archive?1:0)}
+ if(scope==='tickets'){
+  clauses.push("(COALESCE(json_extract(data,'$.archivedAt'),'')!='')=?");params.push(archive?1:0);
+  const rank=q.get('rank');
+  if(rank==='1'||rank==='2'){
+   clauses.push("(json_extract(data,'$.parentAction.ticketId') IS NOT NULL)=?");params.push(rank==='2'?1:0);
+  }
+ }
  if(contextTeam){clauses.push("EXISTS (SELECT 1 FROM json_each(data,'$.teams') WHERE value=?)");params.push(contextTeam)}
  const excludeSource=scope==='communications'?q.get('excludeSource'):null;
  if(excludeSource){clauses.push("COALESCE(json_extract(data,'$.sourceTeam'),'')!=?");params.push(excludeSource)}
@@ -128,7 +170,7 @@ if(scope==='tickets'||scope==='communications'){
  if(scope==='communications'&&source){clauses.push("json_extract(data,'$.sourceTeam')=?");params.push(source)}
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const stats={open:0,late:0,verify:0,mine:0};let total=0,offset=0;const requested=Math.max(0,Math.floor(Number(q.get('page'))||0)),size=q.has('page')?15:500;const visible:any[]=[];
- const sort=q.get('sort'),order=scope==='communications'&&sort==='published'?"created_at DESC,id ASC":sort==='title'?"json_extract(data,'$.title') COLLATE NOCASE ASC,id ASC":sort==='due'?(archive?"json_extract(data,'$.archivedAt') DESC,id ASC":"COALESCE(NULLIF(json_extract(data,'$.due'),''),'9999') ASC,id ASC"):"updated_at DESC,id ASC";
+ const sort=q.get('sort'),order=scope==='tickets'&&sort==='priority'?"json_extract(data,'$.rating.score') DESC,updated_at DESC,id ASC":scope==='communications'&&sort==='published'?"created_at DESC,id ASC":sort==='title'?"json_extract(data,'$.title') COLLATE NOCASE ASC,id ASC":sort==='due'?(archive?"json_extract(data,'$.archivedAt') DESC,id ASC":"COALESCE(NULLIF(json_extract(data,'$.due'),''),'9999') ASC,id ASC"):"updated_at DESC,id ASC";
  // Bounded batches: authorization is applied before scanning, filtering and pagination.
  while(true){const batch=await db.prepare(`SELECT * FROM ${table} ${clauses.length?'WHERE '+clauses.join(' AND '):''} ORDER BY ${order} LIMIT 500 OFFSET ?`).bind(...params,offset).all();
  for(const raw of batch.results){const r=parse(raw),v=r.data;if(!teamContentVisible(allowed,v.teams||[],gate.user!.role==='admin'))continue;
@@ -146,6 +188,47 @@ if(scope==='tickets'||scope==='communications'){
 export async function POST(req:Request){try{if(!checkOrigin(req))return fail('Origine non autorisée.',403);const gate=await requireRole(req);if(gate.error)return gate.error;const b:any=await req.json();if(!b||typeof b!=='object')return fail('Saisie invalide.');const db=database(),now=new Date().toISOString(),author=gate.user!.displayName;
 if(b.action==='read'){if(typeof b.id!=='string')return fail('Notification invalide.');await db.prepare('UPDATE hub_notifications SET seen=1 WHERE id=? AND user_id=?').bind(b.id,gate.user!.id).run();return ok({ok:true})}
 if(gate.user!.role==='reader')return fail('Votre rôle permet uniquement la consultation.',403);
+if(b.action==='create-child-ticket'){
+ const {id:parentId,actionId,revision}=b;
+ if(typeof parentId!=='string'||!parentId||parentId.length>100||typeof actionId!=='string'||!actionId||actionId.length>100||
+  !Number.isSafeInteger(revision)||revision<1)return fail('Vérifiez le ticket d’origine et l’action à transformer.');
+ const row=await db.prepare('SELECT data,revision FROM hub_tickets WHERE id=?').bind(parentId).first<{data:string;revision:number}>();
+ if(!row)return fail('Ticket d’origine introuvable.',404);
+ const parent=JSON.parse(row.data) as Ticket;
+ const user=gate.user!;
+ if(!await teamsAllowed(user,parent.teams,true))return fail('Droit de modification du ticket d’origine nécessaire.',403);
+ const action=parent.actions?.find(task=>task.id===actionId);
+ if(!action)return fail('Cette action est introuvable. Actualisez le ticket.',409);
+ if(action.childTicketId){
+  const linked=await db.prepare('SELECT data FROM hub_tickets WHERE id=?').bind(action.childTicketId).first<{data:string}>();
+  if(!linked||!await someTeamAllowed(user,(JSON.parse(linked.data) as Ticket).teams))return fail('Cette action est déjà suivie dans un ticket de rang 2.',409);
+  return ok({id:action.childTicketId,created:false});
+ }
+ if(row.revision!==revision)return fail('Ce ticket a changé. Rechargez-le avant de transformer l’action.',409);
+ if(parent.parentAction)return fail('Les tickets de rang 2 portent directement leurs actions.');
+ if(parent.archivedAt||parent.status==='Clôturé'||action.done)return fail('Choisissez une action ouverte sur un ticket en cours.');
+ if(!parent.teams.length)return fail('Attribuez un service au ticket d’origine avant de créer le ticket de rang 2.');
+ const tags=[...(parent.topicTags??[]),...(parent.locationTags??[])];
+ const activeTags=new Set(tags.length?(await db.prepare(`SELECT id FROM ticket_labels WHERE deleted_at IS NULL
+  AND id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(tags)).all<{id:string}>()).results.map(label=>label.id):[]);
+ const actionTitle=action.title.trim();
+ const ticket:Ticket={...newTicket(),title:actionTitle.slice(0,200),description:actionTitle.length>200?actionTitle:'',category:parent.category,
+  pilot:action.pilot,due:action.due,teams:parent.teams,parentAction:{ticketId:parentId,actionId},
+  topicTags:parent.topicTags?.filter(id=>activeTags.has(id)),locationTags:parent.locationTags?.filter(id=>activeTags.has(id))};
+ const issue=ticketError(ticket);if(issue)return fail(issue);
+ if(action.pilot&&!await recipients([action.pilot]))return fail('Réattribuez l’action à un compte actif avant de créer le ticket.');
+ const id=crypto.randomUUID();
+ const updatedParent={...parent,actions:parent.actions.map(task=>task.id===actionId?{...task,childTicketId:id}:task)};
+ const mutation=db.prepare(`INSERT INTO hub_tickets (id,data,revision,created_at,updated_at,author)
+  SELECT ?,?,1,?,?,? WHERE EXISTS(SELECT 1 FROM hub_tickets WHERE id=? AND revision=?)`)
+  .bind(id,JSON.stringify(ticket),now,now,author,parentId,revision);
+ const parentMutation=db.prepare(`UPDATE hub_tickets SET data=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?
+  AND EXISTS(SELECT 1 FROM hub_tickets WHERE id=?)`).bind(JSON.stringify(updatedParent),now,parentId,revision,id);
+ const saved=await saveTicket(db,mutation,id,ticket,now,undefined,parentMutation);
+ if(saved.error)return saved.error;
+ if(!saved.changed)return fail('Ce ticket a changé. Rechargez-le avant de réessayer.',409);
+ return ok({id,created:true});
+}
 if(b.action==='archive-ticket'){if(typeof b.id!=='string'||typeof b.archive!=='boolean'||!Number.isInteger(b.revision))return fail('Archivage invalide.');const row=await db.prepare('SELECT data,revision FROM hub_tickets WHERE id=?').bind(b.id).first<any>();if(!row)return fail('Ticket introuvable.',404);const ticket=JSON.parse(row.data);if(!await teamsAllowed(gate.user!,ticket.teams||[],true))return fail('Archivage non autorisé pour ces équipes.',403);if(row.revision!==b.revision)return fail('Ce ticket a changé. Rechargez avant de l’archiver.',409);if(b.archive&&ticket.status!=='Clôturé')return fail('Clôturez le ticket avant de l’archiver.');if(!!ticket.archivedAt===b.archive)return ok({id:b.id,revision:row.revision});ticket.archivedAt=b.archive?now:'';ticket.archivedBy=b.archive?author:'';const result=await db.batch([db.prepare('UPDATE hub_tickets SET data=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?').bind(JSON.stringify(ticket),now,b.id,b.revision),db.prepare('INSERT INTO hub_comments (id,ticket_id,body,author_id,author,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1').bind(crypto.randomUUID(),b.id,b.archive?'Ticket archivé.':'Ticket restauré depuis les archives.',gate.user!.id,author,now)]);if(!result[0].meta.changes)return fail('Modification simultanée. Rechargez le ticket.',409);return ok({id:b.id,revision:row.revision+1})}
 
 if(b.action==='comment'||b.action==='notify'){if(typeof b.ticketId!=='string'||!await recipients(b.recipients||[]))return fail('Destinataires invalides.');const ticket=await db.prepare('SELECT data FROM hub_tickets WHERE id=?').bind(b.ticketId).first<any>();if(!ticket)return fail('Ticket introuvable.',404);const data=JSON.parse(ticket.data);if(data.archivedAt)return fail('Restaurez le ticket avant de le modifier.',403);if(!await teamsAllowed(gate.user!,data.teams||[],true,'contribute')&&!await gmaoTicketContributor(gate.user!,b.ticketId,'contribute'))return fail('Modification de ce ticket non autorisée.',403);if(b.action==='comment'){if(typeof b.body!=='string'||!b.body.trim()||b.body.length>10000)return fail('Rédigez un commentaire (10 000 caractères maximum).');const added=await db.prepare(`INSERT INTO hub_comments (id,ticket_id,body,author_id,author,created_at) SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT json_extract(data,'$.archivedAt') FROM hub_tickets WHERE id=?),'')=''`).bind(crypto.randomUUID(),b.ticketId,b.body.trim(),gate.user!.id,author,now,b.ticketId).run();if(!added.meta.changes)return fail('Le ticket a été archivé. Restaurez-le avant de commenter.',409)}else if(!b.recipients?.length)return fail('Choisissez au moins un responsable.');const warning=await notify(b.recipients||[],(b.action==='comment'?'Commentaire de '+author+' · ':'Ticket à suivre · ')+data.title,'/tickets?id='+encodeURIComponent(b.ticketId));return ok({ok:true,warning})}
@@ -204,9 +287,10 @@ if(b.action==='audit-ticket'){
  const answer=saved.answers.find(answer=>answer.id===b.questionId);
  if(!answer||answer.result!=='Non conforme')return fail('Ce point doit être enregistré comme non conforme.');
  const draft=b.data??{...newTicket(),title:b.title,category:b.category,description:b.description,due:b.due,teams:routine.teams};
- const draftIssue=ticketError(draft);if(draftIssue)return fail(draftIssue);
- const {title,category,description,due,teams,pilot,status,actions,responsibles,topicTags,locationTags,analysis}=draft as Ticket;
+ const draftIssue=ticketError(draft)||ticketRatingError(draft.rating)||ticketLinkError(draft);if(draftIssue)return fail(draftIssue);
+ const {title,category,description,due,teams,pilot,status,actions,responsibles,topicTags,locationTags,analysis,rating}=draft as Ticket;
  const ticket:Ticket={title,category,description,due,teams,pilot,status,actions,responsibles,topicTags,locationTags,analysis,
+  rating:rating?storedTicketRating(rating):undefined,
   source:{routineId:b.routineId,date:b.date,questionId:b.questionId}};
  if(!teams.length||routine.teams.includes('rh')&&!teams.includes('rh')||!await teamsAllowed(user,teams,true))
   return fail('Choisissez des services autorisés et conservez le rattachement RH lorsque l’audit concerne les RH.',403);
@@ -260,7 +344,7 @@ if(b.action==='run'){
  if(!changed)return fail('Compte rendu modifié. Rechargez avant de réessayer.',409);
  return ok({id,revision:b.revision+1,data});
 }
-if(!Object.hasOwn(tables,b.action))return fail('Action inconnue.');const kind=b.action as keyof typeof tables,v=b.data;const error=kind==='ticket'?ticketError(v):kind==='routine'?routineError(v):communicationError(v);if(error)return fail(error);if(kind==='routine'){delete v.archivedAt;delete v.archivedBy}if(kind==='routine'&&!b.id&&v.mode&&v.mode!=='catalog')return fail('Utilisez la liste d’audits pour créer une session.');if(b.id&&(typeof b.id!=='string'||!Number.isInteger(b.revision)||b.revision<1))return fail('Révision invalide.');if(kind==='ticket'&&!b.id&&v.source?.questionId!==undefined)return fail('Créez le ticket depuis le point d’audit.');
+if(!Object.hasOwn(tables,b.action))return fail('Action inconnue.');const kind=b.action as keyof typeof tables,v=b.data;const error=kind==='ticket'?ticketError(v)||ticketRatingError(v.rating):kind==='routine'?routineError(v):communicationError(v);if(error)return fail(error);if(kind==='routine'){delete v.archivedAt;delete v.archivedBy}if(kind==='routine'&&!b.id&&v.mode&&v.mode!=='catalog')return fail('Utilisez la liste d’audits pour créer une session.');if(b.id&&(typeof b.id!=='string'||!Number.isInteger(b.revision)||b.revision<1))return fail('Révision invalide.');if(kind==='ticket'&&!b.id&&v.source?.questionId!==undefined)return fail('Créez le ticket depuis le point d’audit.');
 let linked:any=null;if(kind==='ticket'&&b.id){const r=await db.prepare('SELECT data FROM hub_tickets WHERE id=?').bind(b.id).first<any>();if(r){const t=JSON.parse(r.data);
  if(t.source?.questionId)v.source=t.source;
  else if(v.source?.questionId!==undefined)return fail('Créez le ticket depuis le point d’audit.');
@@ -268,7 +352,11 @@ let linked:any=null;if(kind==='ticket'&&b.id){const r=await db.prepare('SELECT d
  const keepArchivedLink=sourceRoutine?.archivedAt&&b.id&&await db.prepare(`SELECT id FROM hub_tickets WHERE id=?
   AND json_extract(data,'$.source.routineId')=? AND json_extract(data,'$.source.date')=?`).bind(b.id,v.source.routineId,v.source.date).first();
  if(!sourceRoutine||(!keepArchivedLink&&!occurrenceDates(sourceRoutine,v.source.date,v.source.date).length))return fail('Routine d’origine introuvable.');}
-if(kind==='ticket'&&!b.id){delete v.archivedAt;delete v.archivedBy;delete v.qualityActionId;delete v.gmaoOrderId}
+if(kind==='ticket'&&!b.id){
+ const issue=ticketLinkError(v);if(issue)return fail(issue);
+ delete v.archivedAt;delete v.archivedBy;delete v.qualityActionId;delete v.gmaoOrderId;
+}
+if(kind==='ticket'&&v.rating)v.rating=storedTicketRating(v.rating);
 const id=b.id||crypto.randomUUID(),table=tables[kind];
 let previousTicket:Ticket|undefined;
 let mutation:D1PreparedStatement;
@@ -281,6 +369,8 @@ if(b.id){
  if(previous.revision!==b.revision)return fail('Cette fiche a changé. Fermez puis rechargez-la. Votre saisie est conservée.',409);
  if(kind==='ticket'){
   previousTicket=stored;
+  const issue=ticketLinkError(v,stored);if(issue)return fail(issue,409);
+  v.parentAction=stored.parentAction;
   v.archivedAt=stored.archivedAt||'';
   v.archivedBy=stored.archivedBy||'';
   v.qualityActionId=stored.qualityActionId||'';
@@ -310,9 +400,9 @@ if(kind==='ticket'){
  const result=await saveTicket(db,mutation,id,v,now,previousTicket);
  if(result.error)return result.error;
  if(!result.changed)return fail('Cette fiche a changé. Fermez puis rechargez-la. Votre saisie est conservée.',409);
- return ok({id,revision,warning:'',actionNotifications:result.actionNotifications});
+ return ok({id,revision,rating:v.rating,warning:'',actionNotifications:result.actionNotifications});
 }
 const result=await mutation.run();
 if(!result.meta.changes)return fail('Cette fiche a changé. Fermez puis rechargez-la. Votre saisie est conservée.',409);
 return ok({id,revision,warning:''});
-}catch(e){console.error(e);return fail('Enregistrement impossible. Votre saisie est conservée.',503)}}
+}catch(e){const conflict=ticketLinkConflict(e);if(conflict)return fail(conflict,409);console.error(e);return fail('Enregistrement impossible. Votre saisie est conservée.',503)}}

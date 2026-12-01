@@ -1,7 +1,12 @@
+import type {TicketRating} from './ticket-rating';
+
 export const categories=['Sécurité','Environnement','Production','Qualité','Ressources humaines','Maintenance','R&D','Autre'];
 export const ticketStatuses=['Ouvert','En cours','À vérifier','Clôturé'];
 export const ticketUpdatesChannel='polytechs-ticket-updated';
-export type Task={id:string;title:string;done:boolean;pilot:string;due:string};
+export type Task={id:string;title:string;done:boolean;pilot:string;due:string;childTicketId?:string};
+export type TicketOriginAction={ticketId:string;actionId:string};
+export type RelatedTicket={id:string;title:string;status:string};
+export type TicketRelations={parent:RelatedTicket|null;children:RelatedTicket[]};
 export type TicketLabel={id:string;kind:'topic'|'location';category:string;name:string;deletedAt?:string|null};
 export const labelKey=(name:string)=>name.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('fr').replace(/\s+/g,' ').trim();
 export function labelInputError(kind:unknown,category:unknown,name:unknown){
@@ -10,7 +15,32 @@ export function labelInputError(kind:unknown,category:unknown,name:unknown){
  if(kind==='location'&&category!=='')return 'Une étiquette de lieu ne dépend pas d’un thème.';
  return '';
 }
-export type Ticket={analysis?:TicketAnalysis;topicTags?:string[];locationTags?:string[];gmaoOrderId?:string;archivedAt?:string;archivedBy?:string;qualityActionId?:string;title:string;category:string;description:string;teams:string[];pilot:string;due:string;status:string;actions:Task[];responsibles:string[];source?:{routineId:string;date:string;questionId?:string}};
+export type Ticket={analysis?:TicketAnalysis;rating?:TicketRating;parentAction?:TicketOriginAction;topicTags?:string[];locationTags?:string[];gmaoOrderId?:string;archivedAt?:string;archivedBy?:string;qualityActionId?:string;title:string;category:string;description:string;teams:string[];pilot:string;due:string;status:string;actions:Task[];responsibles:string[];source?:{routineId:string;date:string;questionId?:string}};
+
+export function ticketLinkError(next:Ticket,previous?:Ticket){
+ const original=previous?.parentAction;
+ if(next.parentAction!==undefined&&(!original||next.parentAction?.ticketId!==original.ticketId||next.parentAction?.actionId!==original.actionId))
+  return 'Créez un ticket de rang 2 depuis l’action du ticket d’origine.';
+ const actions=new Map(next.actions.map(action=>[action.id,action]));
+ const linkedActions=new Map(previous?.actions?.filter(action=>action.childTicketId).map(action=>[action.id,action]));
+ for(const [id,linked] of linkedActions){
+  const action=actions.get(id);
+  if(!action||action.childTicketId!==linked.childTicketId||action.title!==linked.title||
+   action.pilot!==linked.pilot||action.due!==linked.due||action.done!==linked.done)
+   return 'Modifiez le suivi de cette action dans son ticket de rang 2.';
+ }
+ if(next.actions.some(action=>action.childTicketId!==undefined&&!linkedActions.has(action.id)))
+  return 'Créez le ticket de rang 2 depuis le menu de l’action.';
+ return '';
+}
+
+export function ticketLinkConflict(error:unknown){
+ const message=error instanceof Error?error.message:String(error);
+ if(message.includes('TICKET_PARENT_CLOSED'))return 'Rouvrez le ticket de rang 1 avant de rouvrir celui de rang 2.';
+ if(message.includes('TICKET_CHILD_OPEN'))return 'Clôturez les tickets de rang 2 avant de terminer le ticket d’origine.';
+ if(message.includes('TICKET_LINK_RH'))return 'Les tickets liés doivent conserver leur périmètre RH d’origine.';
+ return '';
+}
 export type DashboardTicket=Pick<Ticket,'title'|'category'|'status'|'due'> & {id:string;updated_at:string;archived?:boolean};
 export type DashboardTicketStats={
  counts:Record<string,{open:number;closed:number;total:number}>;

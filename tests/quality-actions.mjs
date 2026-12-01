@@ -10,20 +10,20 @@ function statement(sql,args=[]){return {bind(...values){return statement(sql,val
 globalThis.qaDb={prepare:statement,async batch(ss){db.exec('BEGIN');try{const r=[];for(const s of ss)r.push(await s.run());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
 globalThis.qaUser={id:'admin',displayName:'QSSE',role:'admin'};globalThis.qaAllowed=true;
 const files=new Map();globalThis.qaBucket={async put(k,v){files.set(k,v)},async delete(k){files.delete(k)},async get(k){return files.has(k)?{body:files.get(k)}:null}};
-function compile(name,s){for(const [from,to] of [['./team-access','./teams.mjs'],['./prevention-documents','./prevention-documents.mjs'],['@/lib/notification-access','./notification-access.mjs'],['@/lib/ticket-labels','./ticket-labels.mjs'],['./hub','./hub.mjs'],['@/lib/document-file','./document-file.mjs'],['@/lib/gmao-server','./gmao-server.mjs'],['@/db/raw','./raw.mjs'],['@/lib/access','./access.mjs'],['@/lib/team-access','./teams.mjs'],['@/lib/hub','./hub.mjs'],['@/lib/quality-server','./quality-server.mjs'],['@/lib/quality-private-source','./source.mjs'],['@/lib/quality-actions','./quality-actions.mjs'],['@/lib/ged-server','./ged-server.mjs'],['./quality-private-source','./source.mjs'],['./hub','./hub.mjs']])s=s.replaceAll("'"+from+"'","'"+to+"'");fs.writeFileSync(path.join(dir,name+'.mjs'),ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText)}
+function compile(name,s){for(const [from,to] of [['./team-access','./teams.mjs'],['./prevention-documents','./prevention-documents.mjs'],['@/lib/notification-access','./notification-access.mjs'],['@/lib/ticket-labels','./ticket-labels.mjs'],['@/lib/ticket-rating','./ticket-rating.mjs'],['./quality-actions','./quality-actions.mjs'],['./hub','./hub.mjs'],['@/lib/document-file','./document-file.mjs'],['@/lib/gmao-server','./gmao-server.mjs'],['@/db/raw','./raw.mjs'],['@/lib/access','./access.mjs'],['@/lib/team-access','./teams.mjs'],['@/lib/hub','./hub.mjs'],['@/lib/quality-server','./quality-server.mjs'],['@/lib/quality-private-source','./source.mjs'],['@/lib/quality-actions','./quality-actions.mjs'],['@/lib/ged-server','./ged-server.mjs'],['./quality-private-source','./source.mjs'],['./hub','./hub.mjs']])s=s.replaceAll("'"+from+"'","'"+to+"'");fs.writeFileSync(path.join(dir,name+'.mjs'),ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText)}
 try{
 fs.writeFileSync(path.join(dir,'raw.mjs'),'export const database=()=>globalThis.qaDb;export const bucket=()=>globalThis.qaBucket;');
 fs.writeFileSync(path.join(dir,'access.mjs'),`export const checkOrigin=()=>true;export const requireRole=async(req,role)=>role==='editor'&&globalThis.qaUser.role==='reader'?{error:Response.json({error:'reader'},{status:403})}:{user:globalThis.qaUser};`);
 fs.writeFileSync(path.join(dir,'teams.mjs'),`export const teamsAllowed=async()=>globalThis.qaAllowed;export const someTeamAllowed=teamsAllowed;export const teamContentVisible=(allowed,ids)=>(!ids.includes('rh')||allowed.has('rh'))&&(!ids.length||ids.some(id=>allowed.has(id)));export const accessibleTeams=async()=>new Set(globalThis.qaAllowed?['qsse']:[]);`);
 fs.writeFileSync(path.join(dir,'ged-server.mjs'),`export const gedUsers=async()=>[{id:'admin',qsse:true},{id:'editor',qsse:false}];export const gedDocuments=async()=>new Map();`);
 fs.writeFileSync(path.join(dir,'gmao-server.mjs'),'export const gmaoTicketContributor=async()=>false;export const gmaoTicketReader=async()=>false;');
-compile('notification-access',fs.readFileSync('lib/notification-access.ts','utf8'));compile('ticket-labels',fs.readFileSync('lib/ticket-labels.ts','utf8'));compile('document-file',fs.readFileSync('lib/document-file.ts','utf8'));compile('hub',fs.readFileSync('lib/hub.ts','utf8'));compile('quality-actions',fs.readFileSync('lib/quality-actions.ts','utf8'));
+compile('notification-access',fs.readFileSync('lib/notification-access.ts','utf8'));compile('ticket-labels',fs.readFileSync('lib/ticket-labels.ts','utf8'));compile('document-file',fs.readFileSync('lib/document-file.ts','utf8'));compile('hub',fs.readFileSync('lib/hub.ts','utf8'));compile('quality-actions',fs.readFileSync('lib/quality-actions.ts','utf8'));compile('ticket-rating',fs.readFileSync('lib/ticket-rating.ts','utf8'));
 const lib=await import(path.join(dir,'quality-actions.mjs'));
 const base={...lib.blankQualityAction('2026-10-01'),id:'source-1',reference:'AC-1',action:'Vérifier la protection',gravity:4,exposure:4,target:'Humaine'};
 fs.writeFileSync(path.join(dir,'source.mjs'),'export const qualitySource='+JSON.stringify({source:'test.xlsx',records:[base],owners:{'M2 - QSSE':'Responsable'},guide:[],trace:[],methods:[],origins:[]})+';');
 compile('quality-server',fs.readFileSync('lib/quality-server.ts','utf8'));compile('quality-route',fs.readFileSync('app/api/quality-actions/route.ts','utf8'));compile('hub-route',fs.readFileSync('app/api/hub/route.ts','utf8'));compile('ticket-files',fs.readFileSync('app/api/ticket-files/route.ts','utf8'));
 db.exec(fs.readFileSync('drizzle/0015_long_swordsman.sql','utf8').replaceAll('--> statement-breakpoint',''));
-db.exec(`CREATE TABLE hub_tickets(id TEXT PRIMARY KEY,data TEXT,revision INTEGER,created_at TEXT,updated_at TEXT,author TEXT);CREATE TABLE hub_comments(id TEXT PRIMARY KEY,ticket_id TEXT,body TEXT,author_id TEXT,author TEXT,created_at TEXT);CREATE TABLE hub_files(id TEXT PRIMARY KEY,ticket_id TEXT,name TEXT,mime TEXT,size INTEGER,author TEXT,created_at TEXT);CREATE TABLE hub_notifications(id TEXT,user_id TEXT,title TEXT,href TEXT,seen INTEGER,created_at TEXT);CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);CREATE TABLE teams(id TEXT PRIMARY KEY);INSERT INTO teams VALUES('qsse');INSERT INTO users VALUES('admin','QSSE');`);
+db.exec(`CREATE TABLE hub_tickets(id TEXT PRIMARY KEY,data TEXT,revision INTEGER,created_at TEXT,updated_at TEXT,author TEXT);CREATE TABLE hub_comments(id TEXT PRIMARY KEY,ticket_id TEXT,body TEXT,author_id TEXT,author TEXT,created_at TEXT);CREATE TABLE hub_files(id TEXT PRIMARY KEY,ticket_id TEXT,name TEXT,mime TEXT,size INTEGER,author TEXT,created_at TEXT);CREATE TABLE hub_notifications(id TEXT,user_id TEXT,title TEXT,href TEXT,seen INTEGER,created_at TEXT);CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,role TEXT NOT NULL DEFAULT 'admin');CREATE TABLE teams(id TEXT PRIMARY KEY);INSERT INTO teams VALUES('qsse');INSERT INTO users(id,display_name) VALUES('admin','QSSE');`);
 const quality=await import(path.join(dir,'quality-route.mjs')),hub=await import(path.join(dir,'hub-route.mjs')),fileRoute=await import(path.join(dir,'ticket-files.mjs'));
 const post=(handler,body)=>handler.POST(new Request('https://example.test/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}));
 const action=()=>{const row=db.prepare('SELECT data FROM quality_actions WHERE id=?').get('source-1');return row?JSON.parse(row.data):base};
@@ -95,6 +95,93 @@ const legacy={...report,analysis:{method:'8d',values:{d1:'Équipe précédente',
 assert.equal((await post(hub,{action:'ticket',id:reportId,revision:1,data:legacy})).status,200);
 assert.deepEqual(JSON.parse(db.prepare('SELECT data FROM hub_tickets WHERE id=?').get(reportId).data).analysis,legacy.analysis);
 console.log('Rapport 8D : enregistrement, ancien format, contrôles, suivi des étapes et rattachement des actions vérifiés.');
+
+db.exec(fs.readFileSync('drizzle/0053_ticket_rank_two.sql','utf8'));
+db.exec("INSERT INTO teams VALUES('maintenance'),('rh');");
+const {blankTicketRating,ticketRatingSummary}=await import(path.join(dir,'ticket-rating.mjs'));
+const rating={...blankTicketRating(),impacts:{people:3,machine:3},exposure:4,hours:8,cost:500,note:'Deux conséquences retenues.',score:999};
+assert.deepEqual(ticketRatingSummary(rating),{gravity:4,exposure:4,multiple:true,mainTargets:['people','machine'],chosen:'people',target:'Plusieurs cibles',score:16,priority:'P1',resources:'Quick-win'});
+assert.equal(ticketRatingSummary({...rating,impacts:{people:5,machine:4},exposure:5}).score,25);
+assert.equal(ticketRatingSummary({...rating,impacts:{people:2,environment:2},majorTarget:'environment'}).target,'Environnement');
+const rootDraft={...newTicket(),title:'Écart à traiter en atelier',category:'Environnement',teams:['qsse'],pilot:'admin',
+ topicTags:['env-water','env-spill'],locationTags:['place-maris-51'],rating,
+ actions:[{id:'develop',title:'Vérifier le captage',pilot:'admin',due:'2026-12-18',done:false},
+  {id:'done',title:'Prévenir l’équipe',pilot:'',due:'',done:true}]};
+const create=(data)=>post(hub,{action:'ticket',data});
+const findTicket=(id)=>{
+ const row=db.prepare('SELECT * FROM hub_tickets WHERE id=?').get(id);
+ return {...row,data:JSON.parse(row.data)};
+};
+const modify=(ticket,data)=>post(hub,{action:'ticket',id:ticket.id,revision:ticket.revision,data});
+const getHub=async(query)=>(await hub.GET(new Request('https://example.test/api?'+query))).json();
+for(const badRating of [{...rating,impacts:{people:6}},{...rating,impacts:{unknown:4}},{...rating,exposure:'4'},{...rating,hours:-2}]){
+ assert.equal((await create({...rootDraft,topicTags:[],rating:badRating})).status,400);
+}
+assert.equal((await create({...rootDraft,topicTags:[],parentAction:{ticketId:'elsewhere',actionId:'fake'}})).status,400);
+assert.equal((await create({...rootDraft,topicTags:[],actions:[{...rootDraft.actions[0],childTicketId:'forged'}]})).status,400);
+db.prepare('UPDATE ticket_labels SET deleted_at=NULL WHERE id=?').run('env-water');
+const parentSaved=await create(rootDraft);assert.equal(parentSaved.status,200,await parentSaved.clone().text());
+const parentId=(await parentSaved.json()).id;
+let parent=findTicket(parentId);
+assert.equal(parent.data.rating.score,16);
+assert.equal((await getHub('scope=tickets&sort=priority')).rows[0].id,parentId);
+db.prepare('UPDATE ticket_labels SET deleted_at=? WHERE id=?').run('2026-12-01T10:00:00Z','env-water');
+const promote=(id,revision,actionId='develop')=>post(hub,{action:'create-child-ticket',id,revision,actionId});
+assert.equal((await promote(parentId,99)).status,409);
+assert.equal((await promote(parentId,1,'done')).status,400);
+globalThis.qaUser={id:'reader',displayName:'Lecteur',role:'reader'};
+assert.equal((await promote(parentId,1)).status,403);
+globalThis.qaUser={id:'admin',displayName:'QSSE',role:'admin'};globalThis.qaAllowed=false;
+assert.equal((await promote(parentId,1)).status,403);
+globalThis.qaAllowed=true;
+db.exec(`CREATE TRIGGER test_rank_rollback BEFORE INSERT ON hub_notifications WHEN new.title='Nouveau ticket · Vérifier le captage'
+ BEGIN SELECT RAISE(ABORT,'Test transaction'); END;`);
+const reportError=console.error;
+try{console.error=()=>{};assert.equal((await promote(parentId,1)).status,503);}
+finally{console.error=reportError;db.exec('DROP TRIGGER test_rank_rollback');}
+assert.equal(findTicket(parentId).revision,1);
+assert.equal(db.prepare("SELECT count(*) n FROM hub_tickets WHERE json_extract(data,'$.parentAction.ticketId')=?").get(parentId).n,0);
+const created=await promote(parentId,1);assert.equal(created.status,200,await created.clone().text());
+const {id:childId}=await created.json();
+let child=findTicket(childId);
+parent=findTicket(parentId);
+assert.deepEqual(child.data.parentAction,{ticketId:parentId,actionId:'develop'});
+assert.equal(parent.revision,2);
+assert.equal(parent.data.actions[0].childTicketId,childId);
+assert.equal(child.data.title,'Vérifier le captage');
+assert.equal(child.data.pilot,'admin');assert.equal(child.data.due,'2026-12-18');
+assert.deepEqual(child.data.topicTags,['env-spill']);assert.deepEqual(child.data.locationTags,['place-maris-51']);
+assert.deepEqual(await (await promote(parentId,1)).json(),{id:childId,created:false});
+assert.equal(db.prepare("SELECT count(*) n FROM hub_notifications WHERE href=?").get('/tickets?id='+childId).n,1);
+assert.equal((await getHub('scope=ticket&id='+childId)).relations.parent.id,parentId);
+assert.equal((await getHub('scope=ticket&id='+parentId)).relations.children[0].id,childId);
+assert.deepEqual((await getHub('scope=tickets&rank=2')).rows.map(row=>row.id),[childId]);
+assert.ok((await getHub('scope=tickets&rank=1')).rows.every(row=>!row.data.parentAction));
+assert.equal((await modify(parent,{...parent.data,actions:parent.data.actions.slice(1)})).status,409);
+assert.equal((await modify(parent,{...parent.data,status:'Clôturé',actions:parent.data.actions.map(task=>({...task,done:true}))})).status,409);
+assert.equal((await modify(child,{...child.data,teams:['rh']})).status,409);
+assert.equal((await modify(child,{...child.data,teams:['maintenance']})).status,200);
+globalThis.qaUser={id:'editor',displayName:'QSSE',role:'editor'};
+assert.deepEqual((await getHub('scope=ticket&id='+parentId)).relations.children,[]);
+globalThis.qaUser={id:'admin',displayName:'QSSE',role:'admin'};
+child=findTicket(childId);
+assert.equal((await modify(child,{...child.data,due:'2026-12-20',actions:[{id:'sub',title:'Contrôler le débit',pilot:'',done:false,due:''}]})).status,200);
+assert.equal(findTicket(parentId).data.actions[0].due,'2026-12-20');
+child=findTicket(childId);
+assert.equal((await promote(childId,child.revision,'sub')).status,400);
+assert.equal((await modify(child,{...child.data,status:'Clôturé',actions:child.data.actions.map(task=>({...task,done:true}))})).status,200);
+parent=findTicket(parentId);
+assert.equal(parent.data.actions[0].done,true);
+assert.equal(parent.data.actions[1].id,'done');
+assert.equal((await modify(parent,{...parent.data,status:'Clôturé'})).status,200);
+child=findTicket(childId);
+assert.equal((await modify(child,{...child.data,status:'En cours'})).status,409);
+parent=findTicket(parentId);
+assert.equal((await modify(parent,{...parent.data,status:'En cours'})).status,200);
+assert.equal((await modify(child,{...child.data,status:'En cours',parentAction:undefined})).status,200);
+assert.equal(findTicket(parentId).data.actions[0].done,false);
+assert.equal(findTicket(childId).data.parentAction.ticketId,parentId);
+console.log('Tickets de rang 2 et cotation P22 : liens, droits, cohérence du statut, priorité et notifications vérifiés.');
 console.log('Ticket label persistence: save, removal and cross-theme rejection passed through the ticket API.');
 console.log('Plan : cotation, moyens, droits, efficacité QSSE, historique et tickets sans doublons vérifiés. Archivage : clôture requise, accès, conservation et restauration vérifiés.');
 }finally{db.close();fs.rmSync(dir,{recursive:true,force:true})}
