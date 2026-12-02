@@ -24,3 +24,25 @@
 @media(max-width:620px) { .audit-editor-menu { top:8px; right:48px; } }
 
 .audit-point > .audit-ticket-link { display:inline-flex; align-items:center; gap:7px; margin-top:8px; }
+
+.audit-grade-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:8px 0 0}
+.audit-grade-list li{display:flex;gap:6px;align-items:center;padding:3px 8px;border-radius:6px;font-size:12px;line-height:1.55}
+.audit-grade-list [data-grade="Très bien"]{background:#daf1e7;color:#195a42}
+.audit-grade-list [data-grade="OK"]{background:#e8f4e3;color:#345d28}
+.audit-grade-list [data-grade="Passable"]{background:#fff0d3;color:#804b0d}
+.audit-grade-list [data-grade="NOK"]{background:#fce5e7;color:#98283a}
+.audit-criteria-summary{border:1px solid #dfe8f1;border-radius:9px;padding:10px 14px;background:#fff}
+.audit-criteria-summary summary{cursor:pointer;font-size:13px;font-weight:700;color:#25496a}
+.audit-criteria-summary>ul{list-style:none;padding:0;margin:8px 0 0}
+.audit-criteria-summary>ul>li{display:flex;align-items:center;flex-wrap:wrap;gap:8px 13px;padding:8px 0;border-top:1px solid #e8eff5;font-size:12px}
+.audit-criteria-summary>ul>li>strong{flex:1 1 125px;color:#294968}
+.audit-criteria-summary>ul>li>.audit-grade-list{margin:0}
+.audit-criteria-summary>ul>li>span{min-width:42px;text-align:right;font-weight:700;color:#174e83}
+.audit-sector-nav{display:flex;align-items:end;gap:10px 16px;flex-wrap:wrap;padding:12px 14px;border:1px solid #dce8f4;border-radius:9px;background:#f5f9fe;min-width:0}
+.audit-sector-nav label{display:grid;gap:5px;flex:1 1 225px;min-width:0;color:#25496a;font-size:13px;font-weight:700}
+.audit-sector-nav select{width:100%;min-width:0;background:#fff;border:1px solid #cbdbeb;border-radius:6px;color:#26496e;padding:8px;font-size:13px}
+.audit-sector-nav>div{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:#395877}
+.audit-sector-nav .outline{padding:7px;min-height:34px}
+.audit-point[data-result="Très bien"],.audit-point[data-result="OK"]{border-left-color:#58a184}
+.audit-point[data-result="Passable"]{border-left-color:#d59644}
+.audit-point[data-result="NOK"]{border-left-color:#c84e5a}

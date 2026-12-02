@@ -3,7 +3,7 @@ import {visibleNotifications} from '@/lib/notification-access';
 import {gmaoTicketContributor,gmaoTicketReader} from '@/lib/gmao-server';
 import {database} from '@/db/raw';
 import {checkOrigin,requireRole,type Account} from '@/lib/access';
-import {auditAnswerError,auditCompletionError,auditQuestionType,ticketError,ticketLinkError,ticketLinkConflict,routineError,communicationError,occurrenceDates,validDate,todayParis,newTicket,type DashboardTicket,type DashboardTicketStats,type Routine,type Run,type Ticket,type RelatedTicket,type TicketRelations} from '@/lib/hub';
+import {auditAnswerError,auditCompletionError,auditQuestionType,auditResultIsGap,ticketError,ticketLinkError,ticketLinkConflict,routineError,communicationError,occurrenceDates,validDate,todayParis,newTicket,type DashboardTicket,type DashboardTicketStats,type Routine,type Run,type Ticket,type RelatedTicket,type TicketRelations} from '@/lib/hub';
 import {storedTicketRating,ticketRatingError} from '@/lib/ticket-rating';
 import {teamContentVisible,accessibleTeams,someTeamAllowed,teamsAllowed} from '@/lib/team-access';
 const fail=(error:string,status=400)=>Response.json({error},{status});
@@ -285,7 +285,7 @@ if(b.action==='audit-ticket'){
  if(!run||run.revision!==b.runRevision)return fail('Le compte rendu a changé. Actualisez l’audit avant de réessayer.',409);
  const saved:Run=JSON.parse(run.data);
  const answer=saved.answers.find(answer=>answer.id===b.questionId);
- if(!answer||answer.result!=='Non conforme')return fail('Ce point doit être enregistré comme non conforme.');
+ if(!answer||!auditResultIsGap(answer.result))return fail('Enregistrez un écart sur ce point de contrôle avant de créer le ticket.');
  const draft=b.data??{...newTicket(),title:b.title,category:b.category,description:b.description,due:b.due,teams:routine.teams};
  const draftIssue=ticketError(draft)||ticketRatingError(draft.rating)||ticketLinkError(draft);if(draftIssue)return fail(draftIssue);
  const {title,category,description,due,teams,pilot,status,actions,responsibles,topicTags,locationTags,analysis,rating}=draft as Ticket;
@@ -331,10 +331,10 @@ if(b.action==='run'){
  const v=b.data;
  if(!v||!Array.isArray(v.answers)||v.answers.length!==routine.questions.length||typeof v.notes!=='string'||v.notes.length>10000||typeof v.completed!=='boolean'||v.answers.some((a:any)=>!a||typeof a!=='object')||new Set(v.answers.map((a:any)=>a.id)).size!==v.answers.length)return fail('Compte rendu invalide.');
  if([v.location,v.auditee].some(x=>x!==undefined&&(typeof x!=='string'||x.length>200)))return fail('Limitez le lieu et les personnes auditées à 200 caractères.');
- for(const a of v.answers){const q=routine.questions.find(q=>q.id===a.id);if(!q)return fail('Point de contrôle invalide.');const issue=auditAnswerError(q,a,routine.binaryConformity);if(issue)return fail(issue)}
+ for(const a of v.answers){const q=routine.questions.find(q=>q.id===a.id);if(!q)return fail('Point de contrôle invalide.');const issue=auditAnswerError(q,a,routine.binaryConformity,routine.conformityScale);if(issue)return fail(issue)}
  const id=b.routineId+':'+b.date,previous=await db.prepare('SELECT * FROM hub_runs WHERE id=?').bind(id).first<any>(),old=previous?JSON.parse(previous.data):null;
  if((previous?.revision||0)!==b.revision)return fail('Compte rendu modifié. Rechargez avant de réessayer.',409);
- const data={answers:routine.questions.map(q=>{const a=v.answers.find((a:any)=>a.id===q.id),prior=old?.answers.find((a:any)=>a.id===q.id),changed=!prior||prior.result!==a.result||prior.comment!==a.comment||(prior.value||'')!==(a.value||'');return {id:q.id,label:q.label,section:q.section||'',type:auditQuestionType(q),required:q.required!==false,help:q.help||'',evidence:q.evidence||'none',value:auditQuestionType(q)==='conformity'?'':a.value||'',result:auditQuestionType(q)==='conformity'?a.result:'Information',comment:a.comment,author:changed?author:prior.author||'',updatedAt:changed?now:prior.updatedAt||''}}),notes:v.notes,completed:v.completed,location:v.location||'',auditee:v.auditee||'',photos:old?.photos||[],routineTitle:old?.routineTitle||routine.title,routineDescription:old?.routineDescription??routine.description,startedAt:previous?old.startedAt||'':v.completed?'':now,startedBy:previous?old.startedBy||'':v.completed?'':author,completedAt:v.completed?(old?.completed?old.completedAt||'':now):'',completedBy:v.completed?(old?.completed?old.completedBy||'':author):''};
+ const data:Run={conformityScale:routine.conformityScale,answers:routine.questions.map(q=>{const a=v.answers.find((a:any)=>a.id===q.id),prior=old?.answers.find((a:any)=>a.id===q.id),changed=!prior||prior.result!==a.result||prior.comment!==a.comment||(prior.value||'')!==(a.value||'');return {id:q.id,label:q.label,section:q.section||'',type:auditQuestionType(q),required:q.required!==false,help:q.help||'',evidence:q.evidence||'none',value:auditQuestionType(q)==='conformity'?'':a.value||'',result:auditQuestionType(q)==='conformity'?a.result:'Information',comment:a.comment,author:changed?author:prior.author||'',updatedAt:changed?now:prior.updatedAt||''}}),notes:v.notes,completed:v.completed,location:v.location||'',auditee:v.auditee||'',photos:old?.photos||[],routineTitle:old?.routineTitle||routine.title,routineDescription:old?.routineDescription??routine.description,startedAt:previous?old.startedAt||'':v.completed?'':now,startedBy:previous?old.startedBy||'':v.completed?'':author,completedAt:v.completed?(old?.completed?old.completedAt||'':now):'',completedBy:v.completed?(old?.completed?old.completedBy||'':author):''};
  if(v.completed){const issue=auditCompletionError(data);if(issue)return fail(issue)}
  let changed=false;
  if(!previous){const result=await db.prepare(`INSERT OR IGNORE INTO hub_runs (id,routine_id,date,data,revision,author,updated_at)
@@ -383,7 +383,7 @@ if(b.id){
    if(v.mode!==origin.mode||v.repeat!=='none')return fail('Cette session doit rester un audit unique.');
   }else if(v.mode&&v.mode!=='catalog')return fail('Mode d’audit invalide.');
   if(await db.prepare('SELECT id FROM hub_runs WHERE routine_id=? LIMIT 1').bind(id).first()&&
-   ['mode','start','time','repeat','interval','end','questions','binaryConformity'].some(k=>JSON.stringify(stored[k])!==JSON.stringify(v[k]))){
+   ['mode','start','time','repeat','interval','end','questions','binaryConformity','conformityScale'].some(k=>JSON.stringify(stored[k])!==JSON.stringify(v[k]))){
    return fail('Cette routine possède des comptes rendus. Créez une nouvelle routine pour changer son calendrier ou sa grille. Vous pouvez suspendre celle-ci.');
   }
  }

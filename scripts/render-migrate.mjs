@@ -5,6 +5,7 @@ import {pbkdf2Sync,randomBytes,randomUUID} from 'node:crypto';
 import {emailMfaExemptEmail,emailMfaRequired} from '../lib/security-mail.ts';
 import {migrateCompetenceLibrary} from './competence-library-migration.mjs';
 import {installQualitySource} from './render-quality-source.mjs';
+import {installAuditCatalogue} from './render-audit-catalogue.mjs';
 
 const dir=process.env.POLYTECHS_DATA_DIR;
 if(!dir)throw Error('POLYTECHS_DATA_DIR must point to a persistent disk.');
@@ -44,6 +45,13 @@ db.prepare('DELETE FROM sessions WHERE email_mfa_exempt=1 AND user_id IS NOT ?')
 if(process.env.POLYTECHS_EMAIL_MFA_EXEMPT_EMAIL){
   if(exemptAccount)console.log('Email MFA exemption active for one account.');
   else console.warn('Email MFA exemption inactive: expected one matching account with email MFA enabled.');
+}
+try {
+  const audit = installAuditCatalogue(db, process.env.POLYTECHS_AUDIT_CATALOGUE_B64);
+  if (audit?.status === 'inserted') console.log('Audit catalogue imported:', audit.questions, 'control points.');
+  if (audit?.status === 'existing') console.log('Audit catalogue already installed.');
+} catch {
+  console.error('Audit catalogue import failed.');
 }
 db.close();
 

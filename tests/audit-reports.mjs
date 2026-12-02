@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
+import {gzipSync} from 'node:zlib';
+import {installAuditCatalogue} from '../scripts/render-audit-catalogue.mjs';
 import sharp from 'sharp';
 import ts from 'typescript';
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.audit-test-')),db=new DatabaseSync(':memory:'),objects=new Map();
@@ -333,6 +335,43 @@ try{
  assert.equal((await pending()).length,0,'Acknowledging the latest assignment does not bring an older one back');
  globalThis.auditUser=author;
  delete globalThis.auditSession;
+
+ // A large tour keeps its grading scale from catalogue through the saved PDF.
+ const indexedQuestions=Array.from({length:143},(_,i)=>({id:'tour-'+i,label:'Critère '+i,
+  section:i===1?'Secteur de test '+('long '.repeat(29)).trim():i>=137?'Dernier secteur':'Premier secteur',required:false}));
+ const tour={...routine,title:'Tournée fictive à quatre niveaux',mode:'catalog',questions:indexedQuestions,conformityScale:'four-level'};
+ const catalogueId='catalogue-audit-test';
+ const payload=(data)=>gzipSync(JSON.stringify({id:catalogueId,routine:data})).toString('base64');
+ assert.throws(()=>installAuditCatalogue(db,payload({...tour,teams:['inconnu']})),/Service inconnu/);
+ assert.throws(()=>installAuditCatalogue(db,payload({...tour,binaryConformity:true})),/Modèle d’audit invalide/);
+ assert.deepEqual(installAuditCatalogue(db,payload(tour)),{status:'inserted',questions:143});
+ assert.deepEqual(installAuditCatalogue(db,payload({...tour,title:'Autre nom'})),{status:'existing'});
+ assert.equal(JSON.parse(db.prepare('SELECT data FROM hub_routines WHERE id=?').get(catalogueId).data).title,tour.title);
+ const tourSession=await hub.POST(request({action:'audit-session',intent:'now',routineId:catalogueId}));
+ assert.equal(tourSession.status,200,await tourSession.clone().text());
+ const {id:tourId,date:tourDate}=await tourSession.json();
+ const tourRun={answers:indexedQuestions.map(q=>({...q,result:'À faire',comment:''})),notes:'',completed:false};
+ const saveTour=(data,revision=0)=>hub.POST(request({action:'run',routineId:tourId,date:tourDate,data,revision}));
+ assert.equal((await saveTour({...tourRun,completed:true})).status,400);
+ for(const [index,result] of [[0,'Très bien'],[1,'OK'],[2,'Passable'],[3,'NOK'],[142,'OK']])tourRun.answers[index].result=result;
+ assert.equal((await saveTour({...tourRun,answers:tourRun.answers.map((answer,i)=>i===0?{...answer,result:'Conforme'}:answer)})).status,400);
+ const tourSaved=await saveTour(tourRun);assert.equal(tourSaved.status,200,await tourSaved.clone().text());
+ const savedTour=(await tourSaved.json()).data;
+ assert.equal(savedTour.conformityScale,'four-level');
+ assert.equal(lib.auditScore(savedTour.answers).percent,60);
+ assert.deepEqual(lib.auditGradeCounts(savedTour.answers).map(x=>x.count),[1,2,1,1]);
+ assert.equal(lib.auditCriteria(savedTour.answers).filter(criterion=>criterion.score.applicable).length,5);
+ const tourGapTicket=(questionId)=>hub.POST(request({action:'audit-ticket',routineId:tourId,date:tourDate,runRevision:1,
+  questionId,title:'Suivi fictif',category:'Autre',description:'Écart à examiner.',due:''}));
+ assert.equal((await tourGapTicket('tour-0')).status,400);
+ assert.equal((await tourGapTicket('tour-2')).status,200);
+ assert.equal((await tourGapTicket('tour-3')).status,200);
+ assert.equal((await saveTour({...savedTour,completed:true},1)).status,200);
+ const tourPdf=await report.GET(new Request('https://example.test/api/routines/report?routine='+tourId+'&date='+tourDate+'&revision=2'));
+ assert.equal(tourPdf.status,200,await tourPdf.clone().text());
+ const tourText=execFileSync('pdftotext',['-layout','-','-'],{input:Buffer.from(await tourPdf.arrayBuffer())}).toString();
+ assert.match(tourText,/60 %/);assert.match(tourText,/Résultats par critère/);assert.match(tourText,/Dernier secteur/);assert.match(tourText,/Passable/);assert.match(tourText,/NOK/);
+ console.log('Catalogue et tournée à quatre niveaux : 143 points, contrôle de l’import, score, écarts et PDF vérifiés.');
 
  console.log('Audit reports and action notifications passed.');
 }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});delete globalThis.auditDb;delete globalThis.auditBucket;delete globalThis.auditUser;delete globalThis.auditOrigin}

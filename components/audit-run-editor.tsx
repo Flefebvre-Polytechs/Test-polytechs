@@ -1,7 +1,7 @@
 'use client';
 import {useRef,useState} from 'react';
-import {Camera,Download,FileCheck2,LoaderCircle,Plus,ExternalLink,Save,Trash2} from 'lucide-react';
-import {auditConformityChoices,auditQuestionType,auditScore,auditSections,newTicket,ticketError as validateTicket,type Routine,type Run,type Row,type Ticket} from '@/lib/hub';
+import {Camera,ChevronLeft,ChevronRight,Download,FileCheck2,LoaderCircle,Plus,ExternalLink,Save,Trash2} from 'lucide-react';
+import {auditConformityChoices,auditCriteria,auditGradeCounts,auditQuestionType,auditResultIsGap,auditScore,auditSections,newTicket,ticketError as validateTicket,type Routine,type Run,type Row,type Ticket} from '@/lib/hub';
 import {hubRequest} from '@/lib/hub-request';
 import {TicketSheet} from '@/components/ticket-sheet';
 import {useConfirmation} from '@/components/use-confirmation';
@@ -17,6 +17,14 @@ const dateLabel=(value:string)=>{const date=new Date(value);return Number.isNaN(
 
 export function AuditRunEditor({audit,account,meta,canFill,canEdit,busy,dirty,team,onChange,onSave,onSaved,onBusy,onError}:Props){
   const [downloading,setDownloading]=useState(false),score=auditScore(audit.data.answers),writable=canFill&&audit.routine.data.active;
+  const scale=audit.data.conformityScale??audit.routine.data.conformityScale;
+  const fourLevel=scale==='four-level';
+  const sections=auditSections(audit.data.answers);
+  const [selectedSection,setSelectedSection]=useState('');
+  const sectionName=sections.some(section=>section.title===selectedSection)?selectedSection:sections[0]?.title??'';
+  const sectionIndex=sections.findIndex(section=>section.title===sectionName);
+  const visibleSections=fourLevel?sections.filter(section=>section.title===sectionName):sections;
+  const criteria=fourLevel?auditCriteria(audit.data.answers).filter(criterion=>criterion.score.applicable):[];
   const [ticketDraft,setTicketDraft]=useState<TicketDraft|null>(null);
   const [tickets,setTickets]=useState<LinkedAuditTicket[]>(audit.tickets??[]);
   const [ticketError,setTicketError]=useState(''),[ticketMessage,setTicketMessage]=useState<{questionId:string;text:string}|null>(null),[ticketSaving,setTicketSaving]=useState(false);
@@ -33,11 +41,12 @@ export function AuditRunEditor({audit,account,meta,canFill,canEdit,busy,dirty,te
    ticketPoint.current=point;
    setTicketError('');setTicketMessage(null);
    const data:Ticket={
-    ...newTicket(),teams:[...audit.routine.data.teams],title:('Écart d’audit · '+answer.label).slice(0,200),
+    ...newTicket(),teams:[...audit.routine.data.teams],title:['Écart d’audit',fourLevel?answer.section:'',answer.label].filter(Boolean).join(' · ').slice(0,200),
     description:[
      'Audit : '+(audit.data.routineTitle||audit.routine.data.title)+' · '+audit.date.split('-').reverse().join('/'),
      audit.data.location?'Lieu : '+audit.data.location:'',
-     'Point non conforme : '+answer.label,
+     fourLevel&&answer.section?'Secteur : '+answer.section:'',
+     fourLevel?'Résultat : '+answer.result+' · '+answer.label:'Point non conforme : '+answer.label,
      answer.comment?'Observation : '+answer.comment:'',
     ].filter(Boolean).join('\n'),
     category:'Autre',
@@ -82,9 +91,15 @@ export function AuditRunEditor({audit,account,meta,canFill,canEdit,busy,dirty,te
   return <div className="audit-run">
     <section className="audit-summary" aria-label="Résultats de l’audit">
       <div className="audit-score" style={{'--audit-score':(score.percent||0)*3.6+'deg'} as React.CSSProperties}><strong>{score.percent===null?'—':score.percent+' %'}</strong></div>
-      <div><span className="audit-eyebrow">{audit.data.completed?'Compte rendu terminé':audit.revision?'Compte rendu en cours':'Audit à démarrer'}</span><h3>Résultats de l’audit</h3><p>{score.conform} conforme(s) · {score.nonconform} non conforme(s) · {score.na} N/A · {score.requiredPending} obligatoire(s) à compléter{score.information>0&&<> · {score.information} champ(s) de contexte</>}</p></div>
+      <div><span className="audit-eyebrow">{audit.data.completed?'Compte rendu terminé':audit.revision?'Compte rendu en cours':'Audit à démarrer'}</span><h3>Résultats de l’audit</h3>
+       {fourLevel?<><p>{score.applicable}/{score.total-score.information} points évalués · {sections.length} secteurs</p><AuditGradeList grades={auditGradeCounts(audit.data.answers)}/></>:<p>{score.conform} conforme(s) · {score.nonconform} non conforme(s) · {score.na} N/A · {score.requiredPending} obligatoire(s) à compléter{score.information>0&&<> · {score.information} champ(s) de contexte</>}</p>}
+      </div>
     </section>
-    <p className="audit-score-rule">Score calculé sur les points évalués applicables. Les N/A et les champs de contexte sont exclus du score. Les réponses et preuves obligatoires sont vérifiées avant de terminer.</p>
+    <p className="audit-score-rule">{fourLevel?'Le taux de conformité correspond aux réponses Très bien et OK rapportées aux points évalués.':'Score calculé sur les points évalués applicables. Les N/A et les champs de contexte sont exclus du score. Les réponses et preuves obligatoires sont vérifiées avant de terminer.'}</p>
+    {fourLevel&&criteria.length>0&&<details className="audit-criteria-summary">
+     <summary>Résultats par critère</summary>
+     <ul>{criteria.map(criterion=><li key={criterion.title}><strong>{criterion.title}</strong><AuditGradeList grades={criterion.grades}/><span>{criterion.score.percent} %</span></li>)}</ul>
+    </details>}
     <div className="audit-report-toolbar"><button className="outline" type="button" disabled={busy||dirty||!audit.revision} onClick={download}>{downloading?<LoaderCircle size={16}/>:<Download size={16}/>} Télécharger le PDF</button><small>{dirty?'Enregistrez vos modifications pour actualiser le PDF.':audit.revision?'PDF généré à partir de la version '+audit.revision:'Démarrez l’audit pour enregistrer son heure de début.'}</small></div>
     {audit.data.startedAt&&<p className="audit-timing">Début : {dateLabel(audit.data.startedAt)} · {audit.data.startedBy}{audit.data.completedAt&&<> · Fin : {dateLabel(audit.data.completedAt)}</>}</p>}
     <fieldset className="hub-fields" disabled={busy||!writable}>
@@ -92,16 +107,24 @@ export function AuditRunEditor({audit,account,meta,canFill,canEdit,busy,dirty,te
     </fieldset>
     {!audit.revision&&writable&&<button type="button" className="primary" disabled={busy} onClick={onSave}><FileCheck2 size={17}/>Démarrer l’audit</button>}
     <p className="hub-prewrap">{audit.data.routineDescription??audit.routine.data.description}</p>
-    {auditSections(audit.data.answers).map(section=><section className="audit-theme" key={section.title}><header><h3>{section.title}</h3><span>{section.score.percent===null?'N/A':section.score.percent+' %'} · {section.score.conform}/{section.score.applicable}</span></header>{section.answers.map(answer=>{const type=auditQuestionType(answer);return <article className="audit-point" tabIndex={-1} key={answer.id} data-result={answer.result}><fieldset disabled={busy||!writable}><label className="audit-point-label"><strong>{answer.label}{answer.required!==false?' *':' (facultatif)'}</strong>{type==='conformity'&&<select aria-label={'Résultat : '+answer.label} value={answer.result} onChange={e=>changeAnswer(answer.id,{result:e.target.value})}><option value="À faire" disabled={audit.routine.data.binaryConformity}>{audit.routine.data.binaryConformity?'Choisir un résultat':'À faire'}</option>{auditConformityChoices(audit.routine.data.binaryConformity).map(v=><option key={v}>{v}</option>)}</select>}</label>{answer.help&&<p className="audit-answer-help">{answer.help}</p>}{type==='text'&&<textarea aria-label={'Réponse : '+answer.label} placeholder="Votre réponse…" rows={3} maxLength={3000} value={answer.value||''} onChange={e=>changeAnswer(answer.id,{value:e.target.value})}/>} {['number','date'].includes(type)&&<input className="audit-answer-value" aria-label={'Réponse : '+answer.label} type={type==='number'?'number':'date'} step={type==='number'?'any':undefined} value={answer.value||''} onChange={e=>changeAnswer(answer.id,{value:e.target.value})}/>}<textarea aria-label={'Observation : '+answer.label} placeholder={type==='conformity'?'Décrivez votre observation…':'Observation complémentaire (facultatif)'} rows={2} maxLength={3000} value={answer.comment} onChange={e=>changeAnswer(answer.id,{comment:e.target.value})}/>{answer.result==='Non conforme'&&answer.evidence&&answer.evidence!=='none'&&<small className="audit-evidence-hint">Pour terminer : {answer.evidence==='both'?'une observation et une photo sont obligatoires':answer.evidence==='photo'?'une photo est obligatoire':'une observation est obligatoire'} pour ce point.</small>}</fieldset>{answer.author&&answer.updatedAt&&<small className="audit-observation-author">{answer.author} · {dateLabel(answer.updatedAt)}</small>}{photos(answer.id)}
+    {fourLevel&&sections.length>1&&<nav className="audit-sector-nav" aria-label="Parcours des secteurs">
+     <label>Secteur à contrôler<select value={sectionName} onChange={event=>setSelectedSection(event.target.value)}>
+      {sections.map(section=><option key={section.title} value={section.title}>{section.title} · {section.score.applicable}/{section.score.total}</option>)}
+     </select></label>
+     <div><button type="button" className="outline" disabled={sectionIndex<1} onClick={()=>setSelectedSection(sections[sectionIndex-1].title)} aria-label="Secteur précédent"><ChevronLeft size={17}/></button>
+      <span>{sectionIndex+1}/{sections.length}</span>
+      <button type="button" className="outline" disabled={sectionIndex>=sections.length-1} onClick={()=>setSelectedSection(sections[sectionIndex+1].title)} aria-label="Secteur suivant"><ChevronRight size={17}/></button></div>
+    </nav>}
+    {visibleSections.map(section=><section className="audit-theme" key={section.title}><header><h3>{section.title}</h3><span>{section.score.percent===null?(fourLevel?'À évaluer':'N/A'):section.score.percent+' %'} · {section.score.conform}/{section.score.applicable}</span></header>{section.answers.map(answer=>{const type=auditQuestionType(answer);return <article className="audit-point" tabIndex={-1} key={answer.id} data-result={answer.result}><fieldset disabled={busy||!writable}><label className="audit-point-label"><strong>{answer.label}{answer.required!==false?' *':fourLevel?'':' (facultatif)'}</strong>{type==='conformity'&&<select aria-label={'Résultat : '+answer.label} value={answer.result} onChange={e=>changeAnswer(answer.id,{result:e.target.value})}><option value="À faire" disabled={audit.routine.data.binaryConformity}>{audit.routine.data.binaryConformity?'Choisir un résultat':fourLevel?'Non évalué':'À faire'}</option>{auditConformityChoices(audit.routine.data.binaryConformity,scale).map(v=><option key={v}>{v}</option>)}</select>}</label>{answer.help&&<p className="audit-answer-help">{answer.help}</p>}{type==='text'&&<textarea aria-label={'Réponse : '+answer.label} placeholder="Votre réponse…" rows={3} maxLength={3000} value={answer.value||''} onChange={e=>changeAnswer(answer.id,{value:e.target.value})}/>} {['number','date'].includes(type)&&<input className="audit-answer-value" aria-label={'Réponse : '+answer.label} type={type==='number'?'number':'date'} step={type==='number'?'any':undefined} value={answer.value||''} onChange={e=>changeAnswer(answer.id,{value:e.target.value})}/>}<textarea aria-label={'Observation : '+answer.label} placeholder={type==='conformity'?'Décrivez votre observation…':'Observation complémentaire (facultatif)'} rows={2} maxLength={3000} value={answer.comment} onChange={e=>changeAnswer(answer.id,{comment:e.target.value})}/>{auditResultIsGap(answer.result)&&answer.evidence&&answer.evidence!=='none'&&<small className="audit-evidence-hint">Pour terminer : {answer.evidence==='both'?'une observation et une photo sont obligatoires':answer.evidence==='photo'?'une photo est obligatoire':'une observation est obligatoire'} pour ce point.</small>}</fieldset>{answer.author&&answer.updatedAt&&<small className="audit-observation-author">{answer.author} · {dateLabel(answer.updatedAt)}</small>}{photos(answer.id)}
     {tickets.filter(ticket=>ticket.questionId===answer.id).map(ticket=><a key={ticket.id} className="outline audit-ticket-link" target="_blank" rel="noopener noreferrer" href={'/tickets?id='+encodeURIComponent(ticket.id)}><ExternalLink size={16}/>Ticket lié · {ticket.status}<span className="sr-only"> (nouvel onglet)</span></a>)}
-    {answer.result==='Non conforme'&&canEdit&&writable&&!tickets.some(ticket=>ticket.questionId===answer.id)&&
+    {auditResultIsGap(answer.result)&&canEdit&&writable&&!tickets.some(ticket=>ticket.questionId===answer.id)&&
      <button className="outline audit-ticket-link" type="button" disabled={busy} onClick={event=>openTicket(answer,event.currentTarget.closest('.audit-point'))}><Plus size={16}/>Créer un ticket</button>}
     {ticketMessage?.questionId===answer.id&&<p role="status" className="success">{ticketMessage.text}</p>}
     </article>})}</section>)}
     <fieldset className="hub-fields" disabled={busy||!writable}><label>Synthèse et autres observations<textarea rows={4} maxLength={10000} value={audit.data.notes} onChange={e=>onChange({...audit.data,notes:e.target.value,completed:false})}/></label></fieldset>
     <section className="audit-general-photos"><h3>Photos générales</h3>{photos('')}</section>
     {!audit.routine.data.active&&<p>Routine suspendue : ce compte rendu est conservé en lecture seule.</p>}
-    {writable&&<div className="audit-save-area"><label className="hub-check"><input disabled={busy} type="checkbox" checked={audit.data.completed} onChange={e=>onChange({...audit.data,completed:e.target.checked})}/> Audit terminé</label><small>{score.requiredPending?`${score.requiredPending} réponse(s) obligatoire(s) à compléter.`:'Réponses obligatoires renseignées. Les preuves requises seront vérifiées à l’enregistrement.'}</small><button className="primary" type="button" disabled={busy} onClick={onSave}><Save size={16}/>{busy?'Enregistrement…':'Enregistrer le compte rendu'}</button></div>}
+    {writable&&<div className="audit-save-area"><label className="hub-check"><input disabled={busy} type="checkbox" checked={audit.data.completed} onChange={e=>onChange({...audit.data,completed:e.target.checked})}/> Audit terminé</label><small>{score.requiredPending?`${score.requiredPending} réponse(s) obligatoire(s) à compléter.`:fourLevel?(score.applicable?'Vérifiez votre tournée avant de terminer.':'Évaluez au moins un point pour terminer.'):'Réponses obligatoires renseignées. Les preuves requises seront vérifiées à l’enregistrement.'}</small><button className="primary" type="button" disabled={busy} onClick={onSave}><Save size={16}/>{busy?'Enregistrement…':'Enregistrer le compte rendu'}</button></div>}
     <TicketSheet edit={ticketDraft?{id:'',revision:0,data:ticketDraft.data}:null} account={account} meta={meta}
      canEdit={canEdit} canContribute={canEdit} dirty={ticketDirty} busy={ticketSaving}
      patch={value=>setTicketDraft(current=>current&&({...current,data:{...current.data,...value}}))}
@@ -110,6 +133,10 @@ export function AuditRunEditor({audit,account,meta,canFill,canEdit,busy,dirty,te
      {confirmation}
     </TicketSheet>
   </div>;
+}
+
+function AuditGradeList({grades}:{grades:ReturnType<typeof auditGradeCounts>}){
+ return <ul className="audit-grade-list">{grades.map(({label,count})=><li key={label} data-grade={label}><span>{label}</span><strong>{count}</strong></li>)}</ul>;
 }
 
 function AuditPhotos({photos,disabled,url,onUpload,onRemove}:{photos:NonNullable<Run['photos']>;disabled:boolean;url:(id:string)=>string;onUpload:(file:File,caption:string)=>Promise<boolean>;onRemove:(id:string)=>void}){const [adding,setAdding]=useState(false),[caption,setCaption]=useState('');return <div className="audit-photos"><div className="audit-photo-grid">{photos.map(p=><figure key={p.id}><a href={url(p.id)} target="_blank" rel="noreferrer"><img src={url(p.id)} alt={p.caption||p.name} loading="lazy"/></a><figcaption>{p.caption||p.name}<small>{p.author} · {dateLabel(p.createdAt)}</small></figcaption>{!disabled&&<button type="button" aria-label={'Retirer la photo '+(p.caption||p.name)} onClick={()=>onRemove(p.id)}><Trash2 size={14}/></button>}</figure>)}</div>{!disabled&&(adding?<div className="audit-photo-add"><label>Légende de la photo<input maxLength={500} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Décrire le constat ou la preuve"/></label><label className="outline audit-photo-file"><Camera size={16}/>Choisir une photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(file&&await onUpload(file,caption)){setAdding(false);setCaption('')}}}/></label><button type="button" className="outline" onClick={()=>setAdding(false)}>Annuler</button></div>:<button type="button" className="audit-add-photo" onClick={()=>setAdding(true)}><Camera size={15}/>Ajouter une photo</button>)}</div>}
