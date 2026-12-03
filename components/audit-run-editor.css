@@ -45,4 +45,63 @@
 .audit-sector-nav .outline{padding:7px;min-height:34px}
 .audit-point[data-result="Très bien"],.audit-point[data-result="OK"]{border-left-color:#58a184}
 .audit-point[data-result="Passable"]{border-left-color:#d59644}
-.audit-point[data-result="NOK"]{border-left-color:#c84e5a}
+
+.audit-summary--four-level{
+ background:linear-gradient(120deg,#edf5fd,#f8fbff);
+ border:1px solid #dce8f4;
+}
+.audit-summary--four-level>div:last-child{min-width:0}
+.audit-summary--four-level .audit-grade-list li{padding:5px 9px}
+.audit-summary--four-level .audit-grade-list [data-grade="NOK"]{font-weight:700}
+.audit-nok-summary{
+ border:1px solid #eccbd2;
+ border-left:4px solid #bb3d52;
+ border-radius:10px;
+ background:#fff6f7;
+ color:#95263a;
+}
+.audit-nok-summary summary{
+ display:flex;
+ align-items:center;
+ gap:12px;
+ padding:12px 15px;
+ cursor:pointer;
+ list-style:none;
+}
+.audit-nok-summary summary::-webkit-details-marker{display:none}
+.audit-nok-summary summary strong,.audit-nok-summary summary small{display:block}
+.audit-nok-summary summary strong{font-size:15px;line-height:1.35}
+.audit-nok-summary summary small{font-size:12px;margin-top:3px;color:#784451}
+.audit-nok-summary summary svg{flex-shrink:0}
+.audit-nok-chevron{margin-left:auto}
+.audit-nok-summary[open] .audit-nok-chevron{transform:rotate(180deg)}
+.audit-nok-sectors,.audit-nok-sectors ul{list-style:none;padding:0;margin:0}
+.audit-nok-sectors>li{padding:11px 15px;border-top:1px solid #f1dce0}
+.audit-nok-sectors>li>div{display:flex;align-items:flex-start;gap:8px;justify-content:space-between;font-size:13px}
+.audit-nok-sectors>li>div>strong{color:#28435c;overflow-wrap:anywhere}
+.audit-nok-sectors>li>div>span{white-space:nowrap;font-size:12px;font-weight:700}
+.audit-nok-sectors li ul{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.audit-nok-sectors button{
+ max-width:100%;
+ padding:6px 9px;
+ border:1px solid #ecd2d8;
+ border-radius:6px;
+ background:white;
+ color:#823245;
+ font-size:12px;
+ text-align:left;
+ overflow-wrap:anywhere;
+ cursor:pointer;
+}
+.audit-nok-sectors button:hover{background:#fce7eb}
+.audit-point[data-result="NOK"]{
+ border-left:3px solid #bb3d52;
+ border-radius:7px;
+ background:#fff7f8;
+ margin-top:8px;
+ padding-inline:12px;
+ scroll-margin:16px;
+}
+.audit-point[data-result="NOK"] .audit-point-label select{color:#98283a;border-color:#e4baba}
+.audit-point[data-result="Passable"] .audit-point-label select{color:#804b0d;border-color:#e1c797}
+.audit-point:focus-visible{outline:2px solid #005faa;outline-offset:3px}

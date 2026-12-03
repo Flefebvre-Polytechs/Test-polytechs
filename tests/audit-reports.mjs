@@ -338,7 +338,7 @@ try{
 
  // A large tour keeps its grading scale from catalogue through the saved PDF.
  const indexedQuestions=Array.from({length:143},(_,i)=>({id:'tour-'+i,label:'Critère '+i,
-  section:i===1?'Secteur de test '+('long '.repeat(29)).trim():i>=137?'Dernier secteur':'Premier secteur',required:false}));
+  section:i===1?'Secteur de test '+('long '.repeat(29)).trim():i>=137?'Dernier secteur':i<8?'Premier secteur':'Secteur fictif '+(Math.floor((i-8)/6)+2),required:false}));
  const tour={...routine,title:'Tournée fictive à quatre niveaux',mode:'catalog',questions:indexedQuestions,conformityScale:'four-level'};
  const catalogueId='catalogue-audit-test';
  const payload=(data)=>gzipSync(JSON.stringify({id:catalogueId,routine:data})).toString('base64');
@@ -350,10 +350,12 @@ try{
  const tourSession=await hub.POST(request({action:'audit-session',intent:'now',routineId:catalogueId}));
  assert.equal(tourSession.status,200,await tourSession.clone().text());
  const {id:tourId,date:tourDate}=await tourSession.json();
- const tourRun={answers:indexedQuestions.map(q=>({...q,result:'À faire',comment:''})),notes:'',completed:false};
+ const tourRun={answers:indexedQuestions.map(q=>({...q,result:'À faire',comment:''})),notes:'Synthèse terrain fictive.',completed:false};
  const saveTour=(data,revision=0)=>hub.POST(request({action:'run',routineId:tourId,date:tourDate,data,revision}));
  assert.equal((await saveTour({...tourRun,completed:true})).status,400);
  for(const [index,result] of [[0,'Très bien'],[1,'OK'],[2,'Passable'],[3,'NOK'],[142,'OK']])tourRun.answers[index].result=result;
+ tourRun.answers[2].comment='Observation passable de test.';
+ tourRun.answers[3].comment='Constat NOK, carter à inspecter.';
  assert.equal((await saveTour({...tourRun,answers:tourRun.answers.map((answer,i)=>i===0?{...answer,result:'Conforme'}:answer)})).status,400);
  const tourSaved=await saveTour(tourRun);assert.equal(tourSaved.status,200,await tourSaved.clone().text());
  const savedTour=(await tourSaved.json()).data;
@@ -369,8 +371,18 @@ try{
  assert.equal((await saveTour({...savedTour,completed:true},1)).status,200);
  const tourPdf=await report.GET(new Request('https://example.test/api/routines/report?routine='+tourId+'&date='+tourDate+'&revision=2'));
  assert.equal(tourPdf.status,200,await tourPdf.clone().text());
- const tourText=execFileSync('pdftotext',['-layout','-','-'],{input:Buffer.from(await tourPdf.arrayBuffer())}).toString();
- assert.match(tourText,/60 %/);assert.match(tourText,/Résultats par critère/);assert.match(tourText,/Dernier secteur/);assert.match(tourText,/Passable/);assert.match(tourText,/NOK/);
+ const tourBytes=Buffer.from(await tourPdf.arrayBuffer());
+ fs.writeFileSync(path.resolve('tmp/audit-reports/tour-qa.pdf'),tourBytes);
+ const tourText=execFileSync('pdftotext',['-layout','-','-'],{input:tourBytes}).toString();
+ assert.match(tourText,/60 %/);assert.match(tourText,/Résultats par critère/);assert.match(tourText,/Dernier secteur/);assert.match(tourText,/Passable/);
+ const overview=tourText.split('\f')[0];
+ assert.match(overview,/NOK à traiter/);
+ assert.match(overview,/1 point · 1 secteur/);
+ assert.match(overview,/Synthèse terrain fictive/);
+ assert.match(tourText,/Synthèse par secteur \(suite\)/);
+ const prioritySummary=tourText.split('Détail des points NOK')[1].split('Informations de l’audit')[0];
+ assert.match(prioritySummary,/Premier secteur\s+Critère 3\s+Constat NOK, carter à inspecter\./);
+ assert.doesNotMatch(prioritySummary,/Critère 2\b|Observation passable de test/);
  console.log('Catalogue et tournée à quatre niveaux : 143 points, contrôle de l’import, score, écarts et PDF vérifiés.');
 
  console.log('Audit reports and action notifications passed.');

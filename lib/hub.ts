@@ -416,6 +416,12 @@ export function auditCriteria(answers:Run['answers']){
 }
 
 export function auditSections(answers:Run['answers']){const sections=new Map<string,Run['answers']>();for(const a of answers){const section=a.section?.trim()||'Points de contrôle';sections.set(section,[...(sections.get(section)||[]),a])}return [...sections].map(([title,items])=>({title,answers:items,score:auditScore(items)}))}
+export function auditPrioritySections(sections:ReturnType<typeof auditSections>,result:'NOK'|'Non conforme'){
+ return sections
+  .map(({title,answers})=>({title,points:answers.filter(answer=>auditQuestionType(answer)==='conformity'&&answer.result===result)}))
+  .filter(section=>section.points.length>0)
+  .sort((a,b)=>b.points.length-a.points.length);
+}
 export const validDate=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 const str=(s:unknown,max:number,required=false)=>typeof s==='string'&&s.length<=max&&(!required||!!s.trim());
 const ids=(v:unknown)=>Array.isArray(v)&&v.length<=100&&v.every(x=>str(x,100,true))&&new Set(v).size===v.length;
