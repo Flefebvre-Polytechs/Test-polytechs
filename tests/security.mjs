@@ -206,6 +206,23 @@ const historyResponse=await boards.GET(new Request('https://example.test/api/das
 assert.equal((await post(boards,{action:'indicator-values',id:metricId,revision:2,values:[{id:metric.id,value:'',date:'2026-10-10',text:''}]},{cookie:memberCookie})).status,400);
 assert.equal((await post(boards,{action:'save',id:metricId,teamId:'production',scope:'',revision:2,board:{title:'Interdit',widgets:[metric]}},{cookie:memberCookie})).status,403);
 assert.equal((await post(boards,{action:'create',teamId:'production',scope:'',board:{title:'Interdit',widgets:[metric]}},{cookie:memberCookie})).status,403);
+const dashboardSeries={...newWidget('indicator','daily-qa'),unit:'kg',indicator:{format:'series',frequency:'day',category:'Production',description:''}};
+const dashboardSum={...newWidget('indicator','monthly-qa'),unit:'kg',indicator:{...dashboardSeries.indicator,frequency:'month',
+ calculation:{model:'resample',operation:'sum',sources:[dashboardSeries.id]}}};
+const dashboardStatus={...newWidget('indicator','status-qa'),indicator:{format:'status',frequency:'month',category:'Qualité',description:'',statuses:'three'}};
+const guidedBoard=await post(boards,{action:'create',teamId:'production',scope:'',board:{title:'Indicateurs guidés',widgets:[dashboardSeries,dashboardSum,dashboardStatus]}},{cookie:adminCookie});
+assert.equal(guidedBoard.status,200,await guidedBoard.clone().text());
+const guidedId=(await guidedBoard.json()).id;
+const writeIndicator=(id,value,date,revision)=>post(boards,{action:'indicator-values',id:guidedId,revision,values:[{id,value,date,text:''}]},{cookie:memberCookie});
+assert.equal((await writeIndicator(dashboardSum.id,'100','2026-10-10',1)).status,400,'Calculated indicators are read-only for data entry');
+assert.equal((await writeIndicator(dashboardStatus.id,'0','2026-10-10',1)).status,200);
+assert.equal((await writeIndicator(dashboardStatus.id,'9','2026-10-11',2)).status,400);
+assert.equal((await writeIndicator(dashboardStatus.id,'2','2026-10-31',2)).status,200);
+const currentGuided=(await (await boards.GET(new Request('https://example.test/api/dashboards?id='+guidedId,{headers:{cookie:memberCookie}}))).json());
+assert.deepEqual(currentGuided.board.widgets[2].measurements,[{date:'2026-10-01',value:'2',text:''}]);
+assert.equal(currentGuided.board.widgets[1].value,'');
+const outsideBoard=await post(boards,{action:'create',teamId:'production',scope:'',board:{title:'Source extérieure',widgets:[dashboardSum]}},{cookie:adminCookie});
+assert.equal(outsideBoard.status,400,'Calculated indicators cannot read another board by source ID');
 assert.equal((await post(teamSettings,{action:'member',teamId:'production',userId:'member',level:'contributor'},{cookie:leadCookie})).status,200);
 assert.equal((await accessibleTeams({id:'member',role:'editor'},true)).has('production'),true);
 assert.equal((await teamSettings.GET(req({cookie:memberCookie}))).status,403,'Coordinator cannot manage members');

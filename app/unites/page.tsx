@@ -1,7 +1,8 @@
 'use client';
-import {useEffect,useRef,useState,type CSSProperties} from 'react';
+import {useEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
 import {ServiceSidebar} from '@/components/service-sidebar';
 import {IndicatorBlock} from '@/components/indicator-block';
+import {IndicatorBuilder} from '@/components/indicator-builder';
 import {WidgetResize} from '@/components/widget-resize';
 import {DashboardDataEntry} from '@/components/dashboard-data-entry';
 import {WorkspaceNav} from '@/components/hub-layout';
@@ -17,9 +18,9 @@ import {TeamTree,type Team,type BoardLink} from '@/components/team-navigation';
 import {teamSettingsHref} from '@/lib/team-organization';
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {AccountGate,type Account} from '@/components/account-gate';
-import {widgetLabels,newWidget,defaultBoard,boardError,duplicateWidget,reorderWidgets,readableInk,actionSummary,parisToday,type Board,type Widget} from '@/lib/unit-dashboard';
+import {widgetLabels,newWidget,defaultBoard,boardError,duplicateWidget,reorderWidgets,readableInk,actionSummary,parisToday,dashboardIndicatorSeries,isManualIndicator,type Board,type Widget} from '@/lib/unit-dashboard';
 import {riskScore,riskBand} from '@/lib/evrp';
-import {ArrowUp,ArrowDown,Copy,Eye,EyeOff,Maximize2,Pencil,Plus,RefreshCw,Settings2,Trash2} from 'lucide-react';
+import {ArrowUp,ArrowDown,ChartNoAxesCombined,Copy,Eye,EyeOff,Maximize2,Pencil,Plus,RefreshCw,Settings2,Trash2} from 'lucide-react';
 import './style.css';
 import './dashboard.css';
 type Payload={id:string;canContribute?:boolean;team:Team;scope:string;unit:{code:string;name:string;roles:any[]};board:Board;revision:number;updatedAt:string;updatedBy:string;risks:any[];actions:any[]};
@@ -27,6 +28,7 @@ async function request(url:string,options?:RequestInit){const r=await fetch(url,
 const colors:Record<string,string>={green:'#92D050',yellow:'#FFFF00',orange:'#F79646',red:'#FF0000',unknown:'#cbd5e1'};
 export default function Page(){return <AccountGate>{(account,logout)=><Dashboard account={account} logout={logout}/>}</AccountGate>}
 function Dashboard({account,logout}:{account:Account;logout:()=>void}){
+const [indicatorEditor,setIndicatorEditor]=useState<{widget?:Widget}|null>(null);
 const [showOverview,setShowOverview]=useState(true),[zoom,setZoom]=useState<number>(dashboardZoom.initial),[playing,setPlaying]=useState(false),[nativeFullscreen,setNativeFullscreen]=useState(false),[expanded,setExpanded]=useState(false),[defaultBoardId,setDefaultBoardId]=useState('');
 const fullscreen=nativeFullscreen||expanded;
 const stageRef=useRef<HTMLElement>(null);
@@ -72,6 +74,7 @@ useEffect(()=>{
  return()=>document.removeEventListener('keydown',escape);
 },[expanded]);
 const unit=data?.scope||'',board=draft||(data?.id===selected?data.board:undefined),today=parisToday(),stats=actionSummary(data?.actions||[],today,year),editable=account.role==='admin'||account.role==='editor'&&editableTeams.includes(activeTeam),team=teams.find(t=>t.id===activeTeam),teamBoards=boards.filter(b=>b.team_id===activeTeam),boardIndex=teamBoards.findIndex(b=>b.id===selected);
+const measuredSeries=useMemo(()=>dashboardIndicatorSeries(board?.widgets??[]),[board?.widgets]);
 const pyramid=activeTeam==='direction'||activeTeam==='qsse'?<BirdPyramidWidget refresh={tick}/>:null;
 function selectBoard(id:string,teamId=activeTeam){
  if(id!==selected)setData(null);
@@ -144,6 +147,36 @@ async function submitForm(e:React.FormEvent){
  }catch(e){setFormError((e as Error).message)}finally{setBusy(false)}
 }
 function update(id:string,patch:Partial<Widget>){setDraft(b=>b&&({...b,widgets:b.widgets.map(w=>w.id===id?{...w,...patch}:w)}))}
+function openIndicator(widget?:Widget){
+ if(!data||!board||busy)return;
+ setPlaying(false);
+ setIndicatorEditor({widget});
+}
+function addBlock(){
+ if(!draft||draft.widgets.length>=60)return;
+ if(addType==='indicator'){openIndicator();return;}
+ setDraft({...draft,widgets:[...draft.widgets,newWidget(addType)]});
+}
+async function commitIndicator(widget:Widget){
+ if(!board||!data)throw Error('Tableau introuvable.');
+ const previous=indicatorEditor?.widget;
+ const next={...board,widgets:previous?board.widgets.map(item=>item.id===previous.id?widget:item):[...board.widgets,widget]};
+ const issue=boardError(next);
+ if(issue)throw Error(issue);
+ if(draft){
+  setDraft(next);
+  setNotice('Indicateur ajouté au tableau en cours de modification.');
+ }else{
+  setBusy(true);
+  try{
+   const saved=await request('/api/dashboards',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'save',id:data.id,teamId:data.team.id,scope:data.scope,revision:data.revision,board:next})});
+   setData({...data,board:next,revision:saved.revision,updatedAt:saved.updatedAt,updatedBy:saved.updatedBy});
+   setNotice('Indicateur créé.');
+  }finally{setBusy(false);}
+ }
+ setIndicatorEditor(null);
+}
 function removeWidget(w:Widget,i:number){setRemoved({w,i});setDraft(b=>b&&({...b,widgets:b.widgets.filter(x=>x.id!==w.id)}))}
 async function copyBoard(){if(!data)return;setPlaying(false);setBusy(true);setError('');try{const r=await request('/api/dashboards',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create',teamId:data.team.id,scope:data.scope,board:{...structuredClone(data.board),title:(data.board.title+' · copie').slice(0,100)}})});history.replaceState(null,'','/unites?board='+r.id);setTick(t=>t+1);setNotice('Copie indépendante créée.')}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
 function move(i:number,delta:number){setDraft(b=>{if(!b)return b;const widgets=[...b.widgets];[widgets[i],widgets[i+delta]]=[widgets[i+delta],widgets[i]];return {...b,widgets}})}
@@ -156,14 +189,14 @@ if(w.type==='actions'){const rows=[...data.actions].filter(a=>a.status!=='Clôtu
 if(w.type==='program')return <><label className="board-year">Année <input type="number" min="2020" max="2100" value={year} onChange={e=>setYear(Number(e.target.value))}/></label><div className="board-number">{stats.total?Math.round(stats.closed/stats.total*100)+' %':'—'}<small>{stats.closed} / {stats.total} actions clôturées</small></div><progress aria-label="Avancement du programme" max={stats.total||1} value={stats.closed}/><p className="board-muted">Clôture avec vérification d’efficacité. {stats.total===0?'Aucune action inscrite pour cette année.':''}</p><a href={href('program')+'&year='+year}>Ouvrir le PAPRIPACT →</a></>;
 if(w.type==='team')return <><p className="board-muted">Métiers issus du DUERP</p>{data.unit.roles.map((r,i)=><details key={i}><summary>{r.job||r.subcode}</summary><p>{r.mission}</p><p>{r.tasks}</p></details>)}{!data.unit.roles.length&&<p>Aucun métier renseigné.</p>}</>;
 if(w.type==='note')return <p className="board-note">{w.text||'Ajoutez les consignes, les points de vigilance et les décisions du point d’équipe en personnalisant ce bloc.'}</p>;
-return <IndicatorBlock key={data.id+':'+w.id} w={w} boardId={data.id} revision={data.revision} canContribute={!draft&&!!data.canContribute} canCreateTicket={!draft&&editable} onSaved={()=>setTick(t=>t+1)}/>;
+return <IndicatorBlock key={data.id+':'+w.id} w={w} series={measuredSeries.get(w.id)} boardId={data.id} revision={data.revision} canContribute={!draft&&!!data.canContribute&&isManualIndicator(w)} canCreateTicket={!draft&&editable} onSaved={()=>setTick(t=>t+1)}/>;
 }
 function editBoard(){
  if(!data)return;
  setPlaying(false);setDraft(structuredClone(data.board));setScope(data.scope);
  setTargetTeam(data.team.id);setPreview(false);setRemoved(null);setNotice('');
 }
-const hasMeasures=!!(board&&data?.canContribute&&board.widgets.some(w=>w.type==='indicator'));
+const hasMeasures=!!(board&&data?.canContribute&&board.widgets.some(isManualIndicator));
 const commands=draft?<>
  <button type="button" className="dashboard-tool" disabled={busy} onClick={()=>{setDraft(null);setPreview(false);setRemoved(null);setError('')}}>Annuler</button>
  <button type="button" className="dashboard-tool" disabled={busy} onClick={()=>setPreview(!preview)}>{preview?'Éditeur':'Aperçu'}</button>
@@ -174,6 +207,10 @@ const commands=draft?<>
  </button>}
  {editable&&selected&&<button type="button" className="dashboard-tool" aria-label="Modifier" title="Modifier le tableau" disabled={busy||!board} onClick={editBoard}>
   <Pencil size={15} aria-hidden="true"/><span className="dashboard-tool-label">Modifier</span>
+ </button>}
+ {editable&&selected&&board&&<button type="button" className="dashboard-tool" aria-label="Créer un indicateur"
+  title="Créer un indicateur" disabled={busy||board.widgets.length>=60} onClick={()=>openIndicator()}>
+  <ChartNoAxesCombined size={16} aria-hidden="true"/><span className="dashboard-tool-label">Créer un indicateur</span>
  </button>}
  {hasMeasures&&data&&<DashboardDataEntry key={data.id+':'+data.revision} id={data.id} revision={data.revision}
   widgets={data.board.widgets} onSaved={()=>setTick(t=>t+1)}/>}
@@ -224,16 +261,22 @@ return <div className="team-workspace dashboard-workspace">
 {data&&board&&<>
 {draft&&<div className="board-title-editor"><label>Nom du tableau<input className="board-title-input" disabled={busy} maxLength={100} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label></div>}<DashboardCover team={data.team} title={board.title} activity={!draft&&showOverview&&activeTeam!=='maintenance'} custom={!!board.widgets.length}/>
 {!draft&&pyramid}
-{draft&&!preview&&<div className="board-builder"><label>Colonnes <select disabled={busy} value={draft.columns||3} onChange={e=>setDraft({...draft,columns:Number(e.target.value)})}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label><label>Fond du tableau <input type="color" disabled={busy} value={draft.background||'#ffffff'} onChange={e=>setDraft({...draft,background:e.target.value})}/></label><label>Espacement <input type="range" min={8} max={40} step={1} disabled={busy} value={draft.gap||18} onChange={e=>setDraft({...draft,gap:Number(e.target.value)})}/></label><label>Équipe <select disabled={busy} value={targetTeam} onChange={e=>setTargetTeam(e.target.value)}>{teams.filter(t=>account.role==='admin'||editableTeams.includes(t.id)).map(t=><option key={t.id} value={t.id}>{t.name} · rang {t.rank}</option>)}</select></label><label>Ajouter un bloc <select value={addType} onChange={e=>setAddType(e.target.value as Widget['type'])}>{Object.entries(widgetLabels).filter(([k])=>!['risks','priorities','actions','program','team'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="outline" disabled={busy||draft.widgets.length>=60} onClick={()=>setDraft({...draft,widgets:[...draft.widgets,newWidget(addType)]})}><Plus size={16}/> Ajouter</button><span>Glissez les blocs par leur poignée ou utilisez les flèches. Les modifications s’appliquent uniquement à ce tableau.</span>{removed&&<button className="outline" disabled={busy||draft.widgets.length>=60} onClick={()=>{const widgets=[...draft.widgets];widgets.splice(Math.min(removed.i,widgets.length),0,removed.w);setDraft({...draft,widgets});setRemoved(null)}}>Rétablir le dernier bloc retiré</button>}</div>}{!draft&&<div id="dashboard-activity" hidden={!showOverview}>
+{draft&&!preview&&<div className="board-builder"><label>Colonnes <select disabled={busy} value={draft.columns||3} onChange={e=>setDraft({...draft,columns:Number(e.target.value)})}>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}</option>)}</select></label><label>Fond du tableau <input type="color" disabled={busy} value={draft.background||'#ffffff'} onChange={e=>setDraft({...draft,background:e.target.value})}/></label><label>Espacement <input type="range" min={8} max={40} step={1} disabled={busy} value={draft.gap||18} onChange={e=>setDraft({...draft,gap:Number(e.target.value)})}/></label><label>Équipe <select disabled={busy} value={targetTeam} onChange={e=>setTargetTeam(e.target.value)}>{teams.filter(t=>account.role==='admin'||editableTeams.includes(t.id)).map(t=><option key={t.id} value={t.id}>{t.name} · rang {t.rank}</option>)}</select></label><label>Ajouter un bloc <select value={addType} onChange={e=>setAddType(e.target.value as Widget['type'])}>{Object.entries(widgetLabels).filter(([k])=>!['risks','priorities','actions','program','team'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="outline" disabled={busy||draft.widgets.length>=60} onClick={addBlock}><Plus size={16}/> Ajouter</button><span>Glissez les blocs par leur poignée ou utilisez les flèches. Les modifications s’appliquent uniquement à ce tableau.</span>{removed&&<button className="outline" disabled={busy||draft.widgets.length>=60} onClick={()=>{const widgets=[...draft.widgets];widgets.splice(Math.min(removed.i,widgets.length),0,removed.w);setDraft({...draft,widgets});setRemoved(null)}}>Rétablir le dernier bloc retiré</button>}</div>}{!draft&&<div id="dashboard-activity" hidden={!showOverview}>
  {showOverview&&(activeTeam==='maintenance'?<GmaoOverview refresh={tick}/>:<DashboardOverview key={activeTeam}
   teamId={activeTeam} teamName={data.team.name} teams={teams} refresh={tick}/>)}
 </div>}
 {(!!board.widgets.length||editable)&&<section id="dashboard-custom" className="dashboard-custom">
  <h2 className="board-section-title">Blocs personnalisés</h2>
- <div className={'board-grid custom-grid '+(draft&&!preview?'grid-editing':'')} style={{'--board-columns':board.columns||3,gap:board.gap||18} as CSSProperties}>{board.widgets.map((w,i)=><article className={'board-card custom-card '+(draft&&!preview?'is-editing':'')} key={w.id} style={{'--indicator-plot-height':Math.max(120,Math.min(400,(w.minHeight||280)-160))+'px','--block-span':Math.min(w.span||(w.wide?2:1),board.columns||3),'--block-ink':readableInk(w.background||'#ffffff'),'--block-font':(w.fontSize||16)+'px',minHeight:w.minHeight||160,background:w.background||'#ffffff',color:readableInk(w.background||'#ffffff'),borderTop:'4px solid '+(w.accent||'#005eaa'),textAlign:w.align||'left'} as CSSProperties} onDragOver={e=>{if(draft&&!preview&&!busy&&dragId){e.preventDefault();e.dataTransfer.dropEffect='move'}}} onDrop={e=>{e.preventDefault();if(draft&&!preview&&!busy&&dragId)setDraft({...draft,widgets:reorderWidgets(draft.widgets,dragId,w.id)});setDragId('')}}>{draft&&!preview?<details className="board-block-editor"><summary>Configurer le bloc</summary><div className="board-edit"><button className="drag-handle" type="button" disabled={busy} draggable={!busy} onDragStart={e=>{setDragId(w.id);e.dataTransfer.setData('text/plain',w.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>setDragId('')} aria-label={'Déplacer '+w.title}>⠿ Déplacer</button><input disabled={busy} aria-label="Titre du bloc" maxLength={120} value={w.title} onChange={e=>update(w.id,{title:e.target.value})}/><div><button title="Monter" aria-label={'Monter '+w.title} disabled={busy||i===0} onClick={()=>move(i,-1)}><ArrowUp size={16}/></button><button title="Descendre" aria-label={'Descendre '+w.title} disabled={busy||i===board.widgets.length-1} onClick={()=>move(i,1)}><ArrowDown size={16}/></button><button title="Changer la largeur" aria-label={'Changer la largeur de '+w.title} aria-pressed={w.wide} disabled={busy} onClick={()=>update(w.id,{span:(w.span||(w.wide?2:1))===1?2:1,wide:!w.wide})}><Maximize2 size={16}/></button><button title="Dupliquer le bloc" aria-label={'Dupliquer '+w.title} disabled={busy||board.widgets.length>=60} onClick={()=>{const widgets=[...draft.widgets];widgets.splice(i+1,0,duplicateWidget(w));setDraft({...draft,widgets})}}>Copier</button><button title="Retirer" aria-label={'Retirer '+w.title} disabled={busy} onClick={()=>removeWidget(w,i)}><Trash2 size={16}/></button></div><WidgetAppearance w={w} disabled={busy} onChange={p=>update(w.id,p)}/></div></details>:!w.hideTitle&&<h3>{w.title}</h3>}{draft&&!preview&&<><h3>{w.title}</h3><WidgetResize w={w} columns={board.columns||3} disabled={busy} onChange={p=>update(w.id,p)}/></>}{draft&&!preview?<details className="board-block-editor"><summary>Modifier le contenu</summary>{draft&&!preview&&['links','checklist','table','chart','heading','embed'].includes(w.type)?<CustomContent w={w} editing disabled={busy} onChange={p=>update(w.id,p)}/>:draft&&!preview&&(w.type==='note'||w.type==='indicator')?<div className="board-fields">{w.type==='indicator'&&<>{(['value','unit','target','date'] as const).map(k=><label key={k}>{{value:'Valeur mesurée',unit:'Unité (%, jours, kg…)',target:'Objectif',date:'Date de mesure'}[k]}<input disabled={busy} type={k==='date'?'date':'text'} maxLength={120} value={w[k]} onChange={e=>update(w.id,{[k]:e.target.value})}/></label>)}</>}<label>{w.type==='note'?'Consignes et décisions':'Commentaire / source de la mesure'}<textarea disabled={busy} maxLength={4000} rows={5} value={w.text} onChange={e=>update(w.id,{text:e.target.value})}/></label>{w.type==='indicator'&&<label>Sens de l’objectif<select disabled={busy} value={w.targetDirection||'at-least'} onChange={e=>update(w.id,{targetDirection:e.target.value as Widget['targetDirection']})}><option value="at-least">Minimum à atteindre (≥)</option><option value="at-most">Maximum à ne pas dépasser (≤)</option></select></label>}{w.type==='indicator'&&<CustomContent w={{...w,type:'chart'}} editing disabled={busy} onChange={p=>update(w.id,p)}/>}</div>:content(w)}</details>:null}{content(w)}</article>)}</div>{!board.widgets.length&&<div className="board-empty">{draft?'Ajoutez un bloc depuis la barre d’édition.':'Ouvrez « Modifier » pour ajouter vos blocs.'}</div>}
+ <div className={'board-grid custom-grid '+(draft&&!preview?'grid-editing':'')} style={{'--board-columns':board.columns||3,gap:board.gap||18} as CSSProperties}>{board.widgets.map((w,i)=><article className={'board-card custom-card '+(draft&&!preview?'is-editing':'')} key={w.id} style={{'--indicator-plot-height':Math.max(120,Math.min(400,(w.minHeight||280)-160))+'px','--block-span':Math.min(w.span||(w.wide?2:1),board.columns||3),'--block-ink':readableInk(w.background||'#ffffff'),'--block-font':(w.fontSize||16)+'px',minHeight:w.minHeight||160,background:w.background||'#ffffff',color:readableInk(w.background||'#ffffff'),borderTop:'4px solid '+(w.accent||'#005eaa'),textAlign:w.align||'left'} as CSSProperties} onDragOver={e=>{if(draft&&!preview&&!busy&&dragId){e.preventDefault();e.dataTransfer.dropEffect='move'}}} onDrop={e=>{e.preventDefault();if(draft&&!preview&&!busy&&dragId)setDraft({...draft,widgets:reorderWidgets(draft.widgets,dragId,w.id)});setDragId('')}}>{draft&&!preview?<details className="board-block-editor"><summary>Configurer le bloc</summary><div className="board-edit"><button className="drag-handle" type="button" disabled={busy} draggable={!busy} onDragStart={e=>{setDragId(w.id);e.dataTransfer.setData('text/plain',w.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>setDragId('')} aria-label={'Déplacer '+w.title}>⠿ Déplacer</button><input disabled={busy} aria-label="Titre du bloc" maxLength={120} value={w.title} onChange={e=>update(w.id,{title:e.target.value})}/><div><button title="Monter" aria-label={'Monter '+w.title} disabled={busy||i===0} onClick={()=>move(i,-1)}><ArrowUp size={16}/></button><button title="Descendre" aria-label={'Descendre '+w.title} disabled={busy||i===board.widgets.length-1} onClick={()=>move(i,1)}><ArrowDown size={16}/></button><button title="Changer la largeur" aria-label={'Changer la largeur de '+w.title} aria-pressed={w.wide} disabled={busy} onClick={()=>update(w.id,{span:(w.span||(w.wide?2:1))===1?2:1,wide:!w.wide})}><Maximize2 size={16}/></button><button title="Dupliquer le bloc" aria-label={'Dupliquer '+w.title} disabled={busy||board.widgets.length>=60} onClick={()=>{const widgets=[...draft.widgets];widgets.splice(i+1,0,duplicateWidget(w));setDraft({...draft,widgets})}}>Copier</button><button title="Retirer" aria-label={'Retirer '+w.title} disabled={busy} onClick={()=>removeWidget(w,i)}><Trash2 size={16}/></button></div><WidgetAppearance w={w} disabled={busy} onChange={p=>update(w.id,p)}/></div></details>:!w.hideTitle&&<h3>{w.title}</h3>}{draft&&!preview&&<><h3>{w.title}</h3><WidgetResize w={w} columns={board.columns||3} disabled={busy} onChange={p=>update(w.id,p)}/></>}{draft&&!preview?<details className="board-block-editor"><summary>Modifier le contenu</summary>{w.type==='indicator'&&w.indicator?
+<button type="button" className="outline" disabled={busy} onClick={()=>openIndicator(w)}>Configurer l’indicateur</button>:
+draft&&!preview&&['links','checklist','table','chart','heading','embed'].includes(w.type)?<CustomContent w={w} editing disabled={busy} onChange={p=>update(w.id,p)}/>:draft&&!preview&&(w.type==='note'||w.type==='indicator')?<div className="board-fields">{w.type==='indicator'&&<>{(['value','unit','target','date'] as const).map(k=><label key={k}>{{value:'Valeur mesurée',unit:'Unité (%, jours, kg…)',target:'Objectif',date:'Date de mesure'}[k]}<input disabled={busy} type={k==='date'?'date':'text'} maxLength={120} value={w[k]} onChange={e=>update(w.id,{[k]:e.target.value})}/></label>)}</>}<label>{w.type==='note'?'Consignes et décisions':'Commentaire / source de la mesure'}<textarea disabled={busy} maxLength={4000} rows={5} value={w.text} onChange={e=>update(w.id,{text:e.target.value})}/></label>{w.type==='indicator'&&<label>Sens de l’objectif<select disabled={busy} value={w.targetDirection||'at-least'} onChange={e=>update(w.id,{targetDirection:e.target.value as Widget['targetDirection']})}><option value="at-least">Minimum à atteindre (≥)</option><option value="at-most">Maximum à ne pas dépasser (≤)</option></select></label>}{w.type==='indicator'&&<CustomContent w={{...w,type:'chart'}} editing disabled={busy} onChange={p=>update(w.id,p)}/>}</div>:content(w)}</details>:null}{content(w)}</article>)}</div>{!board.widgets.length&&<div className="board-empty">{draft?'Ajoutez un bloc depuis la barre d’édition.':'Ouvrez « Modifier » pour ajouter vos blocs.'}</div>}
 </section>}</>}
    </div>
   </main>
+  {indicatorEditor&&data&&board&&<IndicatorBuilder
+   teamName={teams.find(t=>t.id===(draft?targetTeam:data.team.id))?.name||data.team.name}
+   boardTitle={board.title} widgets={board.widgets} editing={indicatorEditor.widget}
+   onClose={()=>setIndicatorEditor(null)} onCommit={commitIndicator}/>}
   <Dialog open={newBoardOpen} onOpenChange={open=>{if(!open&&!busy)setNewBoardOpen(false)}}>
    <DialogContent>
     <DialogTitle>Nouveau tableau de bord</DialogTitle>

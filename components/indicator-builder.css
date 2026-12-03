@@ -1,0 +1,233 @@
+.indicator-builder-dialog[data-slot="dialog-content"] {
+  width: min(720px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid #d5e0eb;
+  border-radius: 17px;
+  color: #17314f;
+  background: #fff;
+}
+.indicator-builder-header {
+  position: relative;
+  padding: 22px 64px 19px 26px;
+  background: #132d46;
+}
+.indicator-builder-header h2 {
+  color: #fff;
+  font-size: 24px;
+  line-height: 1.15;
+}
+.indicator-builder-header p {
+  margin: 7px 0 0;
+  color: #d3e2ef;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.indicator-builder-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #6f879c;
+  border-radius: 8px;
+  background: #25415b;
+  color: #fff;
+  cursor: pointer;
+}
+.indicator-builder-close:focus-visible { outline: 2px solid #b2d8fa; outline-offset: 3px; }
+.indicator-builder-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 0;
+  padding: 12px 26px 0;
+  list-style: none;
+}
+.indicator-builder-steps li {
+  padding: 7px 2px 6px;
+  border-bottom: 3px solid #e8eef4;
+  color: #4a6279;
+  font-size: 13px;
+  font-weight: 650;
+}
+.indicator-builder-steps li[aria-current="step"] {
+  border-color: #005eaa;
+  color: #005eaa;
+}
+.indicator-builder-steps li[data-completed="true"] { border-color: #87b4d7; }
+.indicator-builder-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.indicator-builder-content {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 26px;
+}
+.indicator-builder-content fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.indicator-builder-content legend {
+  margin-bottom: 13px;
+  color: #17314f;
+  font-size: 17px;
+  font-weight: 700;
+}
+.indicator-choice-grid,.indicator-builder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.indicator-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #d8e3ee;
+  border-radius: 10px;
+  background: #f7fafd;
+  cursor: pointer;
+}
+.indicator-choice:has(:checked) {
+  border-color: #005eaa;
+  background: #eaf5ff;
+}
+.indicator-choice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.indicator-choice:has(:focus-visible) {
+  outline: 2px solid #005eaa;
+  outline-offset: 3px;
+}
+.indicator-choice-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #e1eef9;
+  color: #005eaa;
+}
+.indicator-choice-icon svg { width: 19px; height: 19px; }
+.indicator-choice-copy {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.indicator-choice-copy strong { font-size: 15px; line-height: 1.25; }
+.indicator-choice-copy small { color: #49627c; font-size: 13px; line-height: 1.4; }
+.indicator-choice-check { margin-left: auto; flex-shrink: 0; color: #005eaa; }
+.indicator-builder-fields { display: grid; gap: 14px; }
+.indicator-builder-fields label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
+.indicator-builder-fields :is(input:not([type="checkbox"],[type="radio"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid #cbd9e7;
+  border-radius: 8px;
+  background: #fff;
+  color: #17314f;
+  font-size: 15px;
+  font-weight: 400;
+}
+.indicator-builder-fields :is(input, select, textarea):focus-visible {
+  outline: 2px solid #005eaa;
+  outline-offset: 1px;
+}
+.indicator-builder-fields textarea { resize: vertical; }
+.indicator-builder-sources p,.indicator-builder-note {
+  margin: 0 0 6px;
+  color: #4a6279;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.indicator-builder-fields .indicator-builder-sources legend { margin-bottom: 5px; font-size: 14px; }
+.indicator-source-list {
+  display: grid;
+  gap: 4px;
+  max-height: 164px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid #d9e4ee;
+  border-radius: 8px;
+}
+.indicator-builder-fields .indicator-source {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.indicator-source:has(:checked) { background: #e9f4fd; }
+.indicator-source small { display: block; color: #51677c; font-size: 12px; font-weight: 400; }
+.indicator-builder-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 26px;
+  border-top: 1px solid #dce5ee;
+  background: #f7fafd;
+}
+.indicator-builder-actions button { min-height: 42px; }
+.indicator-builder-error {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: #fff0ef;
+  color: #8a1f2c;
+  font-size: 14px;
+}
+.configured-indicator-meta { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
+.configured-indicator-meta span {
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #eaf2f8;
+  color: #204866;
+  font-size: 12px;
+}
+.indicator-status,.indicator-day-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #eaf2f8;
+  color: #204866;
+  font-size: 13px;
+  font-weight: 650;
+}
+.indicator-day-count { padding: 9px 13px; }
+.indicator-day-count b { font-size: 23px; line-height: 1; }
+.indicator-status[data-tone="good"] { background: #e2f4e9; color: #1b6546; }
+.indicator-status[data-tone="warning"] { background: #fff0d3; color: #824d08; }
+.indicator-status[data-tone="bad"] { background: #fbe7eb; color: #98283a; }
+.indicator-status-history { display: grid; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.indicator-status-history li { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
+@media (max-width: 580px) {
+  .indicator-builder-header,.indicator-builder-content { padding: 16px; }
+  .indicator-builder-header { padding-right: 60px; }
+  .indicator-builder-steps { padding: 8px 16px 0; }
+  .indicator-builder-actions { padding: 10px 16px; }
+  .indicator-choice-grid,.indicator-builder-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .indicator-choice { padding: 10px; }
+}

@@ -1,7 +1,7 @@
 import {hasFunctionRole,pdpRoleAccess} from '@/lib/function-roles';
 import {database} from '@/db/raw';
 import {checkOrigin,requireRole} from '@/lib/access';
-import {boardError,recordMeasurement,validMeasurement} from '@/lib/unit-dashboard';
+import {boardError,isManualIndicator,recordMeasurement,validIndicatorMeasurement,type Board} from '@/lib/unit-dashboard';
 import {accessibleTeams,teamsAllowed} from '@/lib/team-access';
 import {epiCanManage} from '@/lib/epi-access';
 import {isTeamIcon,teamGroups,teamsInGroup,type Team} from '@/lib/team-organization';
@@ -78,13 +78,33 @@ if(b.action==='indicator-values'){
  if(typeof b.id!=='string'||!Number.isInteger(b.revision)||!Array.isArray(b.values)||b.values.length>60)return fail('Saisie invalide.');
  const row=await db.prepare('SELECT * FROM team_dashboards WHERE id=?').bind(b.id).first<any>();if(!row)return fail('Tableau introuvable.',404);
  if(!await teamsAllowed(gate.user!,[row.team_id],true,'contribute'))return fail('Saisie non autorisée.',403);
- const board=JSON.parse(row.data);const seen=new Set();for(const entry of b.values){if(!entry||typeof entry.id!=='string'||seen.has(entry.id))return fail('Indicateur invalide.');seen.add(entry.id);const w=board.widgets.find((w:any)=>w.id===entry.id&&w.type==='indicator');if(!w)return fail('Indicateur introuvable.');if(typeof entry.value!=='string'||typeof entry.date!=='string'||typeof entry.text!=='string')return fail('Saisie invalide.');if(!validMeasurement(entry))return fail('Renseignez une valeur numérique et une date valide.');recordMeasurement(w,entry);}
+ const board=JSON.parse(row.data) as Board;
+ const seen=new Set<string>();
+ for(const entry of b.values){
+  if(!entry||typeof entry.id!=='string'||seen.has(entry.id))return fail('Indicateur invalide.');
+  seen.add(entry.id);
+  const indicator=board.widgets.find(widget=>widget.id===entry.id&&widget.type==='indicator');
+  if(!indicator)return fail('Indicateur introuvable.');
+  if(!isManualIndicator(indicator))return fail('Cet indicateur est calculé automatiquement.');
+  if(!validIndicatorMeasurement(indicator,entry))return fail(indicator.indicator?.format==='status'?
+    'Choisissez un statut et une date valides.':'Renseignez une valeur numérique et une date valide.');
+  recordMeasurement(indicator,entry);
+ }
  const error=boardError(board);if(error)return fail(error);const saved=await db.prepare('UPDATE team_dashboards SET data=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?').bind(JSON.stringify(board),new Date().toISOString(),gate.user!.displayName,b.id,b.revision).run();if(!saved.meta.changes)return fail('Tableau modifié. Fermez et actualisez avant de réessayer.',409);return response({ok:true});
 }
 if(b.action==='team'){
  if(gate.user!.role!=='admin')return fail('Seul un administrateur peut organiser les équipes.',403);
  return await saveTeam(db,b,gate.user!.id);
 }
-if(!['create','save'].includes(b.action)||typeof b.teamId!=='string'||typeof b.scope!=='string')return fail('Saisie invalide.');if(b.board&&Array.isArray(b.board.widgets))for(const w of b.board.widgets){if(w.type==='indicator'&&validMeasurement(w))recordMeasurement(w,{date:w.date,value:w.value,text:w.text});}const error=boardError(b.board);if(error)return fail(error);if(!await db.prepare('SELECT id FROM teams WHERE id=?').bind(b.teamId).first())return fail('Équipe introuvable.',404);if(!await teamsAllowed(gate.user!,[b.teamId],true))return fail('Modification de cette équipe non autorisée.',403);if(b.scope&&!await teamsAllowed(gate.user!,['qsse']))return fail('Accès QSSE nécessaire pour un périmètre DUERP.',403);if(b.scope!==''&&b.scope!=='*'&&!await db.prepare('SELECT code FROM evrp_units WHERE code=?').bind(b.scope).first())return fail('Périmètre DUERP invalide.');const now=new Date().toISOString(),author=gate.user!.displayName;
+if(!['create','save'].includes(b.action)||typeof b.teamId!=='string'||typeof b.scope!=='string')return fail('Saisie invalide.');
+const issue=boardError(b.board);
+if(issue)return fail(issue);
+const board=b.board as Board;
+for(const widget of board.widgets){
+ if(validIndicatorMeasurement(widget,widget))recordMeasurement(widget,widget);
+}
+const normalizedIssue=boardError(board);
+if(normalizedIssue)return fail(normalizedIssue);
+if(!await db.prepare('SELECT id FROM teams WHERE id=?').bind(b.teamId).first())return fail('Équipe introuvable.',404);if(!await teamsAllowed(gate.user!,[b.teamId],true))return fail('Modification de cette équipe non autorisée.',403);if(b.scope&&!await teamsAllowed(gate.user!,['qsse']))return fail('Accès QSSE nécessaire pour un périmètre DUERP.',403);if(b.scope!==''&&b.scope!=='*'&&!await db.prepare('SELECT code FROM evrp_units WHERE code=?').bind(b.scope).first())return fail('Périmètre DUERP invalide.');const now=new Date().toISOString(),author=gate.user!.displayName;
 if(b.action==='create'){const id=crypto.randomUUID();await db.prepare('INSERT INTO team_dashboards (id,team_id,unit_code,data,revision,updated_at,updated_by) VALUES (?,?,?,?,1,?,?)').bind(id,b.teamId,b.scope,JSON.stringify(b.board),now,author).run();return response({id})}
 if(typeof b.id!=='string'||!Number.isInteger(b.revision)||b.revision<1)return fail('Révision invalide.');const old=await db.prepare('SELECT team_id FROM team_dashboards WHERE id=?').bind(b.id).first<any>();if(!old||!await teamsAllowed(gate.user!,[old.team_id],true))return fail('Modification de ce tableau non autorisée.',403);const result=await db.prepare('UPDATE team_dashboards SET team_id=?,unit_code=?,data=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?').bind(b.teamId,b.scope,JSON.stringify(b.board),now,author,b.id,b.revision).run();if(!result.meta.changes)return fail('Ce tableau a été modifié. Votre saisie est conservée ; annulez puis actualisez pour récupérer la dernière version.',409);return response({revision:b.revision+1,updatedAt:now,updatedBy:author})}catch(e){console.error(e);return fail('Enregistrement impossible. Votre saisie est conservée.',503)}}
