@@ -6,7 +6,8 @@ export const competenceLevels = {
 
 export type CompetenceLevel = keyof typeof competenceLevels;
 export type CompetenceTeam = {id:string;name:string};
-export type CompetenceLibrarySkill = {id:string;name:string;family:string;revision:number};
+export type CompetenceFamily = {id:string;parentId:string|null;name:string;path:string;revision:number};
+export type CompetenceLibrarySkill = {id:string;name:string;family:string;familyId:string|null;revision:number};
 export type CompetenceSkill = CompetenceLibrarySkill & {target:number};
 export type CompetencePerson = {id:string;name:string;userId:string|null;active:number;revision:number};
 export type CompetenceAssessment = {
@@ -20,6 +21,7 @@ export type CompetenceAssessment = {
 export type CompetenceMatrix = {
   teams:CompetenceTeam[];
   teamId:string;
+  families:CompetenceFamily[];
   library:CompetenceLibrarySkill[];
   canEditLibrary:boolean;
   skills:CompetenceSkill[];
@@ -37,9 +39,21 @@ export type CompetenceRelay = {
   assessedAt:string;
 };
 export type CompetenceSearch = {relays:CompetenceRelay[];truncated:boolean};
+export type CompetenceTrainedPerson = {
+  id:string;name:string;userId:string|null;level:CompetenceLevel;assessedAt:string;teams:CompetenceTeam[];
+};
 export type CompetenceProfileSkill = {
   id:string;name:string;family:string;level:CompetenceLevel;assessedAt:string;inMatrix:boolean;
 };
+
+export function competenceFamilyTrail(families:ReadonlyMap<string,CompetenceFamily>,id:string|null) {
+  const trail = new Set<string>();
+  while(id&&!trail.has(id)) {
+    trail.add(id);
+    id=families.get(id)?.parentId??null;
+  }
+  return trail;
+}
 
 export function isCompetenceLevel(value:unknown):value is CompetenceLevel {
   return typeof value==='string'&&Object.hasOwn(competenceLevels,value);

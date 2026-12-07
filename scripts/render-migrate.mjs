@@ -3,7 +3,7 @@ import {resolve,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {pbkdf2Sync,randomBytes,randomUUID} from 'node:crypto';
 import {emailMfaExemptEmail,emailMfaRequired} from '../lib/security-mail.ts';
-import {migrateCompetenceLibrary} from './competence-library-migration.mjs';
+import {backfillCompetenceFamilies,migrateCompetenceLibrary} from './competence-library-migration.mjs';
 import {installQualitySource} from './render-quality-source.mjs';
 import {installAuditCatalogue} from './render-audit-catalogue.mjs';
 
@@ -19,6 +19,7 @@ for(const name of (await readdir('drizzle')).filter(x=>/^\d{4}_.+\.sql$/.test(x)
   try{
     db.exec(sql);
     if(name==='0052_competence_library.sql')migrateCompetenceLibrary(db);
+    if(name==='0054_competence_families.sql')backfillCompetenceFamilies(db);
     db.prepare('INSERT INTO render_schema_migrations VALUES (?,?)').run(name,new Date().toISOString());
     db.exec('COMMIT');
   }

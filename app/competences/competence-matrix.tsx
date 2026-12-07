@@ -1,16 +1,16 @@
 'use client';
 
 import {useState} from 'react';
-import {ArrowUpRight,Layers3,Search,Target,UserRoundCheck} from 'lucide-react';
+import {Layers3,Pencil,Search,Target,UserRoundCheck} from 'lucide-react';
 import {PersonAvatar} from '@/components/person-avatar';
 import {competenceLevels,type CompetenceAssessment,type CompetenceMatrix,type CompetencePerson,type CompetenceSkill} from '@/lib/competences';
 import {labelKey} from '@/lib/hub';
 
-export function SkillsMatrix({matrix,editSkill,assess,findRelay,viewPerson}:{
+export function SkillsMatrix({matrix,editSkill,assess,viewSkill,viewPerson}:{
   matrix:CompetenceMatrix;
   editSkill:(skill:CompetenceSkill)=>void;
   assess:(skill:CompetenceSkill,person:CompetencePerson,assessment?:CompetenceAssessment)=>void;
-  findRelay:(skill:CompetenceSkill)=>void;
+  viewSkill:(skill:CompetenceSkill)=>void;
   viewPerson:(person:CompetencePerson)=>void;
 }) {
   const [query,setQuery]=useState(''),[coverage,setCoverage]=useState<'all'|'below'|'no-relay'>('all');
@@ -32,7 +32,7 @@ export function SkillsMatrix({matrix,editSkill,assess,findRelay,viewPerson}:{
   for(const skill of skills) {
     if(term&&!labelKey(skill.name+' '+skill.family).includes(term))continue;
     if(coverage==='below'&&skill.autonomous>=skill.target||coverage==='no-relay'&&skill.autonomous>=2)continue;
-    const key=labelKey(skill.family),family=groups.get(key)??[];
+    const key=skill.familyId??labelKey(skill.family),family=groups.get(key)??[];
     family.push(skill);
     groups.set(key,family);
   }
@@ -95,12 +95,12 @@ export function SkillsMatrix({matrix,editSkill,assess,findRelay,viewPerson}:{
                     {family.map(skill=>(
                       <tr key={skill.id}>
                         <th scope="row"><button type="button" className="skills-skill-name"
-                          aria-label={'Modifier la cible pour '+skill.name} onClick={()=>editSkill(skill)}>{skill.name}</button></th>
+                          aria-label={'Voir les personnes formées pour '+skill.name} onClick={()=>viewSkill(skill)}>{skill.name}</button></th>
                         <td>
                           <button type="button" className="skills-coverage" data-met={skill.autonomous>=skill.target}
-                            aria-label={'Voir les relais pour '+skill.name+' · '+skill.autonomous+' autonomes sur '+skill.target}
-                            onClick={()=>findRelay(skill)}>
-                            {skill.autonomous} / {skill.target}<ArrowUpRight size={13} aria-hidden="true"/>
+                            aria-label={'Modifier la cible pour '+skill.name+' · '+skill.autonomous+' autonomes sur '+skill.target}
+                            onClick={()=>editSkill(skill)}>
+                            {skill.autonomous} / {skill.target}<Pencil size={13} aria-hidden="true"/>
                           </button>
                         </td>
                         {people.map(person=>{

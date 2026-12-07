@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import ts from 'typescript';
-import {migrateCompetenceLibrary} from '../scripts/competence-library-migration.mjs';
+import {backfillCompetenceFamilies,migrateCompetenceLibrary} from '../scripts/competence-library-migration.mjs';
 
 const dir=await mkdtemp(join(tmpdir(),'polytechs-competences-test-'));
 const db=new DatabaseSync(':memory:');
@@ -55,6 +55,12 @@ try {
     ('maintenance','legacy-maint','user:m2','L',1,'2026-11-25T11:10:00.000Z','admin');`);
   db.exec(await readFile('drizzle/0052_competence_library.sql','utf8'));
   migrateCompetenceLibrary(db);
+  db.exec(await readFile('drizzle/0054_competence_families.sql','utf8'));
+  backfillCompetenceFamilies(db);
+  const legacyFamilies = db.prepare('SELECT id,family_id FROM competence_library ORDER BY id').all();
+  backfillCompetenceFamilies(db);
+  assert.deepEqual(db.prepare('SELECT id,family_id FROM competence_library ORDER BY id').all(),legacyFamilies);
+  assert.ok(legacyFamilies.every(skill=>skill.family_id));
   assert.equal(db.prepare('SELECT count(*) AS n FROM competence_assessments').get().n,4);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
   await writeFile(join(dir,'raw.mjs'),'export const database=()=>globalThis.competenceDb;');
@@ -78,6 +84,7 @@ try {
     method:'POST',headers:{'Content-Type':'application/json',origin},body:JSON.stringify({teamId:'production',...body}),
   }));
   const search=(term,team)=>get({view:'search',q:term,...(team&&{team})});
+  const trained=(skill,team)=>get({view:'skill-people',skill,...(team&&{team})});
   const profile=(id,team='production')=>get({view:'person',person:id,team});
   async function successfully(responsePromise) {
     const response=await responsePromise;
@@ -93,15 +100,30 @@ try {
   assert.deepEqual(matrix.people.map(person=>person.id),['user:m1','user:m2','user:manager']);
   assert.equal(matrix.canEditLibrary,false);
   assert.deepEqual(matrix.library.map(skill=>skill.id).sort(),['legacy-fab','legacy-rh']);
+  assert.equal(matrix.families.length,2);
+  assert.ok(matrix.families.every(family=>family.parentId===null));
   assert.deepEqual(matrix.skills.map(skill=>[skill.id,skill.target,skill.revision]),[['legacy-fab',2,3]]);
   assert.deepEqual(matrix.assessments.map(({personId,level})=>[personId,level]).sort(),[['user:m1','U'],['user:m2','L']]);
   assert.equal(matrix.assessments.find(a=>a.personId==='user:m2').assessedBy,null);
   assert.equal((await get({team:'rh'})).status,403);
   assert.equal((await search('mélange','rh')).status,403);
+  assert.equal((await trained('legacy-fab','rh')).status,403);
+  assert.deepEqual((await successfully(trained('legacy-fab'))).people.map(person=>[person.id,person.level]),[['user:m1','U'],['user:m2','L']]);
   assert.equal((await post({action:'person',name:'Test'},'https://other.test')).status,403);
-  const newSkill={action:'library-skill',name:'Réglage du mélangeur',family:'Conduite de ligne',target:2};
+  const {id:rootFamily}=await successfully(post({action:'family',name:'Conduite de ligne'}));
+  assert.equal((await post({action:'family',name:'Conduite de LIGNE'})).status,409);
+  const {id:childFamily}=await successfully(post({action:'family',name:'Mélange',parentId:rootFamily}));
+  const {id:leafFamily}=await successfully(post({action:'family',name:'Réglages',parentId:childFamily}));
+  assert.equal((await post({action:'family',name:'Reglages',parentId:childFamily})).status,409);
+  assert.equal((await post({action:'family',name:'Orpheline',parentId:'absente'})).status,409);
+  assert.equal((await post({action:'family',name:'Montage',id:childFamily,revision:1,parentId:rootFamily})).status,403);
+  const {id:otherBranch}=await successfully(post({action:'family',name:'Réglages',parentId:rootFamily}));
+  const tree=await successfully(get());
+  assert.equal(tree.families.find(family=>family.id===leafFamily).path,'Conduite de ligne › Mélange › Réglages');
+
+  const newSkill={action:'library-skill',name:'Réglage du mélangeur',familyId:leafFamily,target:2};
   const {id:skillId}=await successfully(post(newSkill));
-  assert.equal((await post({...newSkill,name:'REGLAGE du melangeur',family:'Conduite de LIGNE'})).status,409);
+  assert.equal((await post({...newSkill,name:'REGLAGE du melangeur'})).status,409);
   assert.equal((await post({...newSkill,name:'Nouvelle cible',target:0})).status,400);
   assert.equal((await post({...newSkill,id:skillId,revision:1})).status,403);
   const assignment={action:'team-skill',skillId,target:3};
@@ -125,18 +147,22 @@ try {
   const {assessment:first}=await successfully(post(evaluation));
   assert.equal(first.assessedBy,manager.displayName);
   assert.equal((await successfully(search('melangeur'))).relays.length,0);
+  assert.deepEqual((await successfully(trained(skillId))).people.map(person=>person.level),['L']);
   assert.equal((await post({...evaluation,personId:'user:rh1'})).status,409);
   assert.equal((await post({...evaluation,skillId:unassigned})).status,409);
   assert.equal((await post({...evaluation,level:'O'})).status,400);
   assert.equal((await post({...evaluation,level:'U'})).status,409);
   await successfully(post({...evaluation,revision:first.revision,level:'U'}));
-  await successfully(post({...evaluation,personId:person.id,level:'U'}));
+  await successfully(post({...evaluation,personId:person.id,level:'I'}));
+  assert.deepEqual((await successfully(trained(skillId))).people.map(person=>person.level),['U','I']);
+  await successfully(post({...evaluation,personId:person.id,revision:1,level:'U'}));
   assert.deepEqual((await successfully(search('MELANGEUR'))).relays.map(relay=>relay.name),['Alex Terrain','Noa Mélange']);
   const exact=await successfully(get({view:'search',skill:skillId,team:'production'}));
   assert.deepEqual(exact.relays.map(relay=>relay.skillId),[skillId,skillId]);
   assert.deepEqual(exact.relays[0].teams,['Fabrication']);
   assert.ok(exact.relays.every(relay=>!('assessedBy' in relay)));
   await successfully(post({action:'person-status',id:person.id,revision:1,active:false}));
+  assert.equal((await successfully(trained(skillId))).people.some(row=>row.id===person.id),false);
   assert.equal((await successfully(search('Conduite'))).relays.length,1);
   assert.equal((await post({...evaluation,personId:person.id,revision:1})).status,409);
   await successfully(post({action:'person-status',id:person.id,revision:2,active:true}));
@@ -148,6 +174,7 @@ try {
   await successfully(post({...assignment,revision:2,remove:true}));
   assert.equal((await successfully(profile('user:m1'))).skills.find(skill=>skill.id===skillId).inMatrix,false);
   assert.equal((await successfully(search('mélangeur'))).relays.length,2);
+  assert.equal((await successfully(trained(skillId))).people.length,2);
   assert.equal((await post({...evaluation,level:'I',revision:2})).status,409);
   await successfully(post(assignment));
   assert.equal((await successfully(get())).skills.find(skill=>skill.id===skillId).revision,4);
@@ -155,16 +182,25 @@ try {
 
   globalThis.competenceUser=admin;
   assert.equal((await successfully(get({team:'maintenance'}))).skills.find(skill=>skill.id==='legacy-fab').target,4);
-  await successfully(post({...newSkill,name:'Consignes du mélangeur',id:skillId,revision:1}));
-  assert.equal((await successfully(get())).library.find(skill=>skill.id===skillId).name,'Consignes du mélangeur');
+  assert.equal((await post({action:'family',id:rootFamily,revision:1,name:'Conduite de ligne',parentId:leafFamily})).status,400);
+  await successfully(post({action:'family',id:childFamily,revision:1,name:'Préparation',parentId:rootFamily}));
+  assert.equal((await post({action:'family',id:childFamily,revision:1,name:'Ancien libellé',parentId:rootFamily})).status,409);
+  assert.equal((await successfully(get())).library.find(skill=>skill.id===skillId).family,'Conduite de ligne › Préparation › Réglages');
+  await successfully(post({...newSkill,name:'Consignes du mélangeur',familyId:otherBranch,id:skillId,revision:1}));
+  const movedSkill=(await successfully(get())).library.find(skill=>skill.id===skillId);
+  assert.equal(movedSkill.name,'Consignes du mélangeur');
+  assert.equal(movedSkill.family,'Conduite de ligne › Réglages');
+  assert.equal((await successfully(trained(skillId))).people.length,2);
   await successfully(post({...assignment,teamId:'rh',target:1}));
   await successfully(post({...evaluation,teamId:'rh',personId:'user:rh1',level:'U'}));
   assert.equal((await successfully(search('mélangeur'))).relays.length,3);
   await successfully(post({...evaluation,personId:'user:m2',level:'U'}));
   assert.deepEqual((await successfully(search('mélangeur'))).relays.find(relay=>relay.personId==='user:m2').teams,['Fabrication','Maintenance']);
+  assert.deepEqual((await successfully(trained(skillId))).people.find(person=>person.id==='user:m2').teams.map(team=>team.id),['production','maintenance']);
 
   globalThis.competenceUser=manager;
   assert.equal((await successfully(search('mélangeur'))).relays.some(relay=>relay.teams.includes('Ressources humaines')),false);
+  assert.equal((await successfully(trained(skillId))).people.some(person=>person.id==='user:rh1'),false);
   assert.equal((await post({...evaluation,teamId:'rh',level:'U',revision:2})).status,403);
   await successfully(post({...evaluation,revision:2,level:''}));
   assert.equal((await successfully(profile('user:m1'))).skills.some(skill=>skill.id===skillId),false);

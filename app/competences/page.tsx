@@ -1,34 +1,37 @@
 'use client';
 
 import {useEffect,useState} from 'react';
-import {BookOpen,Grid3X3,Plus,RefreshCw,UserRoundSearch,UsersRound} from 'lucide-react';
+import {BookOpen,Grid3X3,Plus,RefreshCw,UsersRound} from 'lucide-react';
 import {AccountGate} from '@/components/account-gate';
 import {HubFrame,useServiceFilter} from '@/components/hub-layout';
 import {hubRequest} from '@/lib/hub-request';
-import {labelKey} from '@/lib/hub';
-import type {CompetenceAssessment,CompetenceLibrarySkill,CompetenceMatrix,CompetencePerson,CompetenceSkill} from '@/lib/competences';
+import type {
+  CompetenceAssessment,CompetenceFamily,CompetenceLibrarySkill,CompetenceMatrix,CompetencePerson,CompetenceSkill,
+} from '@/lib/competences';
 import {
-  AssessmentDialog,CompetenceProfileDialog,LibrarySkillDialog,RosterDialog,TeamSkillDialog,TransferPersonDialog,type SaveCompetence,
+  AssessmentDialog,CompetenceFamilyDialog,CompetenceProfileDialog,LibrarySkillDialog,RosterDialog,
+  SkillPeopleDialog,TeamSkillDialog,TransferPersonDialog,type SaveCompetence,
 } from './competence-dialogs';
 import {CompetenceLibrary} from './competence-library';
 import {SkillsMatrix} from './competence-matrix';
-import {RelaySearch} from './relay-search';
 import './style.css';
 
 type Editor =
-  | {kind:'library-skill';skill?:CompetenceLibrarySkill}
+  | {kind:'family';family?:CompetenceFamily;parentId:string|null}
+  | {kind:'library-skill';skill?:CompetenceLibrarySkill;familyId?:string|null}
+  | {kind:'skill-people';skill:CompetenceLibrarySkill}
   | {kind:'team-skill';skill:CompetenceLibrarySkill;assignment?:CompetenceSkill}
   | {kind:'assessment';skill:CompetenceSkill;person:CompetencePerson;assessment?:CompetenceAssessment}
   | {kind:'roster'}
-  | {kind:'profile';person:CompetencePerson;fromRoster?:boolean}
+  | {kind:'profile';person:Pick<CompetencePerson,'id'|'name'>;teamId?:string;fromRoster?:boolean;fromSkill?:CompetenceLibrarySkill}
   | {kind:'transfer';person:CompetencePerson};
 
 function ServiceCompetences() {
   const [requestedTeam,chooseTeam]=useServiceFilter();
   const [data,setData]=useState<CompetenceMatrix|null>(null);
   const [error,setError]=useState(''),[attempt,setAttempt]=useState(0),[notice,setNotice]=useState('');
-  const [view,setView]=useState<'matrix'|'library'|'relays'>('matrix');
-  const [preset,setPreset]=useState<CompetenceSkill>();
+  const [view,setView]=useState<'matrix'|'library'>('matrix');
+  const [selectedFamily,setSelectedFamily]=useState<string|null>(null);
   const [editor,setEditor]=useState<Editor|null>(null);
   const [rosterChanged,setRosterChanged]=useState(false);
 
@@ -65,10 +68,10 @@ function ServiceCompetences() {
       <header className="skills-cover">
         <span className="skills-cover-icon"><Grid3X3 size={26} aria-hidden="true"/></span>
         <div><h1 id="skills-title">Compétences &amp; polyvalence</h1>
-          <p>Évaluez votre équipe et identifiez un relais en cas d’absence.</p></div>
+          <p>Évaluez votre équipe et retrouvez les personnes formées pour chaque compétence.</p></div>
         {matrix&&<label className="skills-team-selector">Service de la matrice
           <select value={matrix.teamId} onChange={event=>{
-            setData(null);setError('');setNotice('');setPreset(undefined);chooseTeam(event.target.value);
+            setData(null);setError('');setNotice('');chooseTeam(event.target.value);
           }}>
             {matrix.teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
           </select>
@@ -85,17 +88,11 @@ function ServiceCompetences() {
             <nav className="skills-tabs" aria-label="Vues des compétences">
               <button type="button" aria-pressed={view==='matrix'} onClick={()=>setView('matrix')}><Grid3X3 size={17}/> Matrice</button>
               <button type="button" aria-pressed={view==='library'} onClick={()=>setView('library')}><BookOpen size={17}/> Bibliothèque</button>
-              <button type="button" aria-pressed={view==='relays'} onClick={()=>{
-                if(view!=='relays'){setPreset(undefined);setView('relays')}
-              }}><UserRoundSearch size={17}/> Rechercher un relais</button>
             </nav>
             {view==='matrix'&&<div className="skills-toolbar-actions">
               <button type="button" className="skills-button" onClick={()=>setEditor({kind:'roster'})}><UsersRound size={17}/> Gérer l’effectif</button>
               <button type="button" className="skills-button primary" onClick={()=>setView('library')}><Plus size={18}/> Ajouter une compétence</button>
             </div>}
-            {view==='library'&&<button type="button" className="skills-button primary" onClick={()=>setEditor({kind:'library-skill'})}>
-              <Plus size={18}/> Créer une compétence
-            </button>}
           </div>
           {notice&&<p className="skills-notice" role="status">{notice}</p>}
           {view==='matrix'?(
@@ -103,14 +100,28 @@ function ServiceCompetences() {
               editSkill={skill=>setEditor({kind:'team-skill',skill,assignment:skill})}
               viewPerson={person=>setEditor({kind:'profile',person})}
               assess={(skill,person,assessment)=>setEditor({kind:'assessment',skill,person,assessment})}
-              findRelay={skill=>{setPreset(skill);setView('relays');setNotice('')}}/>
-          ):view==='library'?<CompetenceLibrary key={matrix.teamId} library={matrix.library} assigned={matrix.skills}
-            service={service} canEdit={matrix.canEditLibrary}
-            onAdd={skill=>setEditor({kind:'team-skill',skill})} onEdit={skill=>setEditor({kind:'library-skill',skill})}/>
-            :<RelaySearch key={matrix.teamId+(preset?.id??'')} teamId={matrix.teamId} teams={matrix.teams} skill={preset}/>}
-          {editor?.kind==='library-skill'&&<LibrarySkillDialog skill={editor.skill} service={service}
-            families={[...new Map(matrix.library.map(skill=>[labelKey(skill.family),skill.family])).values()].sort((a,b)=>a.localeCompare(b,'fr'))}
-            save={save} close={close} onSaved={included=>reloadAfterSave(included?'Compétence créée et ajoutée à la matrice.':'Bibliothèque mise à jour.')}/>}
+              viewSkill={skill=>setEditor({kind:'skill-people',skill})}/>
+          ):<CompetenceLibrary key={matrix.teamId+'-'+attempt} families={matrix.families} library={matrix.library} assigned={matrix.skills}
+            service={service} canEdit={matrix.canEditLibrary} selected={selectedFamily} onSelect={setSelectedFamily}
+            onNewFamily={parentId=>setEditor({kind:'family',parentId})}
+            onEditFamily={family=>setEditor({kind:'family',family,parentId:family.parentId})}
+            onNewSkill={familyId=>setEditor({kind:'library-skill',familyId})}
+            onAdd={skill=>setEditor({kind:'team-skill',skill})} onView={skill=>setEditor({kind:'skill-people',skill})}/>}
+          {editor?.kind==='family'&&<CompetenceFamilyDialog family={editor.family} parentId={editor.parentId} families={matrix.families}
+            save={save} close={close} onSaved={id=>{
+              setSelectedFamily(id);
+              reloadAfterSave(editor.family?'Famille mise à jour.':'Famille créée.');
+            }}/>}
+          {editor?.kind==='library-skill'&&<LibrarySkillDialog skill={editor.skill} service={service} familyId={editor.familyId}
+            families={matrix.families} save={save} close={()=>editor.skill?setEditor({kind:'skill-people',skill:editor.skill}):close()}
+            onSaved={(included,familyId)=>{
+              setSelectedFamily(familyId);
+              reloadAfterSave(included?'Compétence créée et ajoutée à la matrice.':'Bibliothèque mise à jour.');
+            }}/>}
+          {editor?.kind==='skill-people'&&<SkillPeopleDialog key={editor.skill.id} skill={editor.skill} close={close}
+            onEdit={matrix.canEditLibrary?()=>setEditor({kind:'library-skill',skill:editor.skill}):undefined}
+            onView={person=>setEditor({kind:'profile',person,fromSkill:editor.skill,
+              teamId:person.teams.find(team=>team.id===matrix.teamId)?.id??person.teams[0].id})}/>}
           {editor?.kind==='team-skill'&&<TeamSkillDialog skill={editor.skill} assignment={editor.assignment} service={service}
             save={save} close={close} onSaved={removed=>reloadAfterSave(removed?'Compétence retirée de la matrice.'
               :editor.assignment?'Cible d’autonomie mise à jour.':'Compétence ajoutée à la matrice.')}/>}
@@ -128,8 +139,12 @@ function ServiceCompetences() {
               .sort((a,b)=>b.active-a.active||a.name.localeCompare(b.name,'fr'))}:current);
             setRosterChanged(true);setNotice('Effectif mis à jour.');
           }}/>}
-          {editor?.kind==='profile'&&<CompetenceProfileDialog person={editor.person} teamId={matrix.teamId}
-            close={()=>editor.fromRoster?setEditor({kind:'roster'}):close()}/>}
+          {editor?.kind==='profile'&&<CompetenceProfileDialog person={editor.person} teamId={editor.teamId??matrix.teamId}
+            backToSkill={Boolean(editor.fromSkill)} close={()=>{
+              if(editor.fromSkill)setEditor({kind:'skill-people',skill:editor.fromSkill});
+              else if(editor.fromRoster)setEditor({kind:'roster'});
+              else close();
+            }}/>}
           {editor?.kind==='transfer'&&<TransferPersonDialog person={editor.person} teams={matrix.teams.filter(team=>team.id!==matrix.teamId)}
             save={save} close={()=>setEditor({kind:'roster'})} onSaved={()=>reloadAfterSave('Collaborateur transféré avec ses évaluations.')}/>}
         </>

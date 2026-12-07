@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {migrateCompetenceLibrary} from './competence-library-migration.mjs';
+import {backfillCompetenceFamilies,migrateCompetenceLibrary} from './competence-library-migration.mjs';
 
 const [filename]=process.argv.slice(2),dir=process.env.POLYTECHS_DATA_DIR;
 if(!filename||!dir)throw Error('Usage: POLYTECHS_DATA_DIR=/persistent/path node scripts/render-import.mjs export.json');
@@ -30,7 +30,7 @@ const newerOptionalTables=[
  'ticket_import_reversals',
  'hr_people','hr_authorizations','hr_authorization_files','hr_authorization_events',
  'env_consumption_records','env_consumption_history',
- 'competence_skills','competence_people','competence_assessments',
+ 'competence_skills','competence_people','competence_assessments','competence_families',
  'vgp_records','vgp_history','vgp_files','vgp_passages',
  ...(legacyCompetences ? sharedCompetences : []),
  ...(legacyBudget ? budgetTables : [])
@@ -65,7 +65,7 @@ for(const name of newerOptionalTables){
 }
 if(new Set(source.tables.map(t=>t.name)).size!==source.tables.length)throw Error('Duplicate tables in export');
 if(source.tables.length!==tables.size-protectedTables.size)throw Error('Incomplete export: expected all persistent tables');
-const business=['hub_tickets','evrp_risks','ged_documents','competence_skills','competence_people',...sharedCompetences];
+const business=['hub_tickets','evrp_risks','ged_documents','competence_skills','competence_people','competence_families',...sharedCompetences];
 if(business.some(t=>tables.has(t)&&db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n!==0))throw Error('Target already contains business data; import refused');
 const existingUsers=db.prepare('SELECT username,email FROM users').all();
 const expectedEmail=process.env.RENDER_INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
@@ -91,6 +91,7 @@ try{
       SELECT user_id,'budget_manager',NULL,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM qsse_budget_owner;`);
   }
   if(legacyCompetences&&tables.has('competence_library'))migrateCompetenceLibrary(db);
+  if(tables.has('competence_families'))backfillCompetenceFamilies(db);
   db.exec(readFileSync(new URL('../drizzle/0041_gmao_rh_scope.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../drizzle/0044_water_city_readings.sql',import.meta.url),'utf8'));
   const failures=db.prepare('PRAGMA foreign_key_check').all();

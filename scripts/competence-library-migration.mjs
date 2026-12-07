@@ -28,3 +28,15 @@ export function migrateCompetenceLibrary(db) {
   INSERT INTO competence_evaluations (skill_id,person_id,level,revision,assessed_at,assessed_by,assessed_team_id)
     SELECT library_id,person_id,level,current_revision,assessed_at,assessed_by,team_id FROM ranked WHERE choice=1;`);
 }
+
+// Keep the shared skill IDs, assignments and evaluations from flat catalogues.
+export function backfillCompetenceFamilies(db) {
+  db.exec(`INSERT OR IGNORE INTO competence_families (id,name,name_key)
+    SELECT lower(hex(randomblob(16))),MIN(family),family_key
+    FROM competence_library WHERE family_id IS NULL GROUP BY family_key;
+
+    UPDATE competence_library
+    SET family_id=(SELECT f.id FROM competence_families f
+      WHERE f.parent_id IS NULL AND f.name_key=competence_library.family_key)
+    WHERE family_id IS NULL;`);
+}

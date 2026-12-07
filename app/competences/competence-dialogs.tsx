@@ -1,23 +1,24 @@
 'use client';
 
 import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
-import {ArrowRightLeft,Plus,UserMinus,UserPlus} from 'lucide-react';
+import {ArrowRightLeft,ChevronRight,Pencil,Plus,UserMinus,UserPlus} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {PersonAvatar} from '@/components/person-avatar';
 import {hubRequest} from '@/lib/hub-request';
 import {
-  competenceLevels,formatAssessmentDate,type CompetenceAssessment,type CompetenceLevel,type CompetenceLibrarySkill,
-  type CompetencePerson,type CompetenceProfileSkill,type CompetenceSkill,type CompetenceTeam,
+  competenceFamilyTrail,competenceLevels,formatAssessmentDate,type CompetenceAssessment,type CompetenceFamily,
+  type CompetenceLevel,type CompetenceLibrarySkill,type CompetencePerson,type CompetenceProfileSkill,
+  type CompetenceSkill,type CompetenceTeam,type CompetenceTrainedPerson,
 } from '@/lib/competences';
 
 export type SaveCompetence = <T>(body:Record<string,unknown>)=>Promise<T>;
 
-function CompetenceDialog({title,description,busy,close,children}:{
-  title:string;description:string;busy:boolean;close:()=>void;children:ReactNode;
+function CompetenceDialog({title,description,busy,close,children,wide=false}:{
+  title:string;description:string;busy:boolean;close:()=>void;children:ReactNode;wide?:boolean;
 }) {
   return (
     <Dialog open onOpenChange={open=>{if(!open&&!busy)close()}}>
-      <DialogContent className="skills-dialog" showCloseButton={false}>
+      <DialogContent className={wide?'skills-dialog skills-dialog-wide':'skills-dialog'} showCloseButton={false}>
         <header>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -39,12 +40,66 @@ function FormFooter({busy,close,label,disabled=false}:{
   );
 }
 
-export function LibrarySkillDialog({skill,families,service,save,onSaved,close}:{
-  skill?:CompetenceLibrarySkill;families:string[];service:string;save:SaveCompetence;
-  onSaved:(included:boolean)=>void;close:()=>void;
+function FamilySelect({label,families,value,onChange,busy,root=false}:{
+  label:string;families:CompetenceFamily[];value:string;onChange:(value:string)=>void;busy:boolean;root?:boolean;
+}) {
+  const selected = families.find(family=>family.id===value);
+  return (
+    <label>{label}
+      <select value={value} required={!root} disabled={busy} onChange={event=>onChange(event.target.value)}>
+        <option value="">{root?'Aucune · famille principale':'Choisir une famille ou une sous-famille'}</option>
+        {families.map(family=><option key={family.id} value={family.id}>{family.path}</option>)}
+      </select>
+      {selected?.parentId&&<small className="skills-family-field-path" aria-hidden="true">{selected.path}</small>}
+    </label>
+  );
+}
+
+export function CompetenceFamilyDialog({family,parentId,families,save,onSaved,close}:{
+  family?:CompetenceFamily;parentId:string|null;families:CompetenceFamily[];save:SaveCompetence;
+  onSaved:(id:string)=>void;close:()=>void;
+}) {
+  const [name,setName]=useState(family?.name??'');
+  const [parent,setParent]=useState(parentId??'');
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const familyById = new Map(families.map(item=>[item.id,item]));
+  const parents = family ? families.filter(item=>!competenceFamilyTrail(familyById,item.id).has(family.id)) : families;
+
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(busy||!name.trim())return;
+    setBusy(true);setError('');
+    try {
+      const {id} = await save<{id:string}>({
+        action:'family',id:family?.id,revision:family?.revision,name,parentId:parent||null,
+      });
+      onSaved(id);
+    }catch(error){setError((error as Error).message)}
+    finally{setBusy(false)}
+  }
+
+  return (
+    <CompetenceDialog title={family?'Modifier la famille':parentId?'Nouvelle sous-famille':'Nouvelle famille'}
+      description="Le classement est partagé dans la bibliothèque des services." busy={busy} close={close}>
+      <form className="skills-form" onSubmit={submit}>
+        <label>Nom de la famille
+          <input value={name} onChange={event=>setName(event.target.value)} maxLength={80}
+            placeholder="Ex. Sécurité" required disabled={busy}/>
+        </label>
+        <FamilySelect label="Famille parente" families={parents} value={parent} onChange={setParent} busy={busy} root/>
+        {error&&<p className="skills-error" role="alert">{error}</p>}
+        <FormFooter busy={busy} close={close} label={family?'Enregistrer la famille':'Créer la famille'} disabled={!name.trim()}/>
+      </form>
+    </CompetenceDialog>
+  );
+}
+
+export function LibrarySkillDialog({skill,familyId,families,service,save,onSaved,close}:{
+  skill?:CompetenceLibrarySkill;familyId?:string|null;families:CompetenceFamily[];service:string;save:SaveCompetence;
+  onSaved:(included:boolean,familyId:string)=>void;close:()=>void;
 }) {
   const [name,setName]=useState(skill?.name??'');
-  const [family,setFamily]=useState(skill?.family??'');
+  const [family,setFamily]=useState(skill?.familyId??familyId??'');
   const [target,setTarget]=useState('2');
   const [include,setInclude]=useState(!skill);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -55,26 +110,22 @@ export function LibrarySkillDialog({skill,families,service,save,onSaved,close}:{
     setBusy(true);setError('');
     try {
       await save({
-        action:'library-skill',id:skill?.id,revision:skill?.revision,name,family,target:include?Number(target):undefined,
+        action:'library-skill',id:skill?.id,revision:skill?.revision,name,familyId:family,target:include?Number(target):undefined,
       });
-      onSaved(include);
+      onSaved(include,family);
     }catch(e) {setError((e as Error).message)}
     finally {setBusy(false)}
   }
 
   return (
-    <CompetenceDialog title={skill?'Modifier dans la bibliothèque':'Nouvelle compétence'}
-      description="Le nom et la famille sont communs à tous les services." busy={busy} close={close}>
+    <CompetenceDialog title={skill?'Modifier le classement':'Nouvelle compétence'}
+      description="Le nom et le classement sont communs à tous les services." busy={busy} close={close}>
       <form className="skills-form" onSubmit={submit}>
         <label>Nom de la compétence
           <input value={name} maxLength={120} required disabled={busy}
             placeholder="Ex. Régler une ligne de mélange" onChange={event=>setName(event.target.value)}/>
         </label>
-        <label>Famille
-          <input value={family} list="competence-families" maxLength={70} required disabled={busy}
-            placeholder="Ex. Conduite de ligne" onChange={event=>setFamily(event.target.value)}/>
-          <datalist id="competence-families">{families.map(item=><option key={item} value={item}/>)}</datalist>
-        </label>
+        <FamilySelect label="Famille ou sous-famille" families={families} value={family} onChange={setFamily} busy={busy}/>
         {!skill&&<label className="skills-checkline">
           <input type="checkbox" checked={include} disabled={busy} onChange={event=>setInclude(event.target.checked)}/>
           <span>Ajouter à la matrice du service {service}</span>
@@ -84,7 +135,8 @@ export function LibrarySkillDialog({skill,families,service,save,onSaved,close}:{
             onChange={event=>setTarget(event.target.value)}/>
         </label>}
         {error&&<p className="skills-error" role="alert">{error}</p>}
-        <FormFooter busy={busy} close={close} label={skill?'Enregistrer les modifications':'Créer la compétence'}/>
+        <FormFooter busy={busy} close={close} label={skill?'Enregistrer les modifications':'Créer la compétence'}
+          disabled={!name.trim()||!family}/>
       </form>
     </CompetenceDialog>
   );
@@ -278,7 +330,61 @@ export function TransferPersonDialog({person,teams,save,onSaved,close}:{
   );
 }
 
-export function CompetenceProfileDialog({person,teamId,close}:{person:CompetencePerson;teamId:string;close:()=>void}) {
+export function SkillPeopleDialog({skill,onView,onEdit,close}:{
+  skill:CompetenceLibrarySkill;onView:(person:CompetenceTrainedPerson)=>void;onEdit?:()=>void;close:()=>void;
+}) {
+  const [people,setPeople]=useState<CompetenceTrainedPerson[]|null>(null);
+  const [error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+
+  useEffect(()=>{
+    let current=true;
+    const params=new URLSearchParams({view:'skill-people',skill:skill.id});
+    hubRequest('/api/competences?'+params).then((data:{people:CompetenceTrainedPerson[]})=>{
+      if(current)setPeople(data.people);
+    }).catch(error=>{if(current)setError(error.message)});
+    return ()=>{current=false};
+  },[skill.id,attempt]);
+
+  return (
+    <CompetenceDialog title={skill.name} description={skill.family} busy={false} close={close} wide>
+      <div className="skills-trained-heading">
+        <div>
+          <h3>Personnes formées {people&&<span>{people.length}</span>}</h3>
+          <p>Ensemble des services auxquels vous avez accès.</p>
+        </div>
+        {onEdit&&<button type="button" className="skills-button" onClick={onEdit}>
+          <Pencil size={15} aria-hidden="true"/> Modifier le classement
+        </button>}
+      </div>
+      {error&&<div className="skills-error" role="alert">{error}{' '}
+        <button type="button" className="skills-text-action" onClick={()=>{setError('');setAttempt(attempt+1)}}>Réessayer</button>
+      </div>}
+      {!people&&!error&&<p className="skills-inline-hint" role="status">Chargement des personnes formées…</p>}
+      {people?.length===0&&<p className="skills-inline-hint">Aucune personne évaluée sur cette compétence.</p>}
+      {!!people?.length&&<ul className="skills-trained-list">
+        {people.map(person=><li key={person.id}>
+          <button type="button" className="skills-trained-person" onClick={()=>onView(person)}>
+            <PersonAvatar id={person.userId??undefined} name={person.name} size={34}/>
+            <span className="skills-trained-identity">
+              <strong data-no-translate>{person.name}</strong>
+              <small>{person.teams.map(team=>team.name).join(' · ')}</small>
+            </span>
+            <span className="skills-trained-level">
+              <span><span className="skills-level" data-level={person.level}>{person.level}</span> {competenceLevels[person.level].label}</span>
+              <time dateTime={person.assessedAt}>Évalué le {formatAssessmentDate(person.assessedAt)}</time>
+            </span>
+            <ChevronRight className="skills-library-arrow" size={16} aria-hidden="true"/>
+          </button>
+        </li>)}
+      </ul>}
+      <footer className="skills-dialog-footer"><button type="button" className="skills-button" onClick={close}>Fermer</button></footer>
+    </CompetenceDialog>
+  );
+}
+
+export function CompetenceProfileDialog({person,teamId,close,backToSkill=false}:{
+  person:Pick<CompetencePerson,'id'|'name'>;teamId:string;close:()=>void;backToSkill?:boolean;
+}) {
   const [skills,setSkills]=useState<CompetenceProfileSkill[]|null>(null),[error,setError]=useState('');
 
   useEffect(()=>{
@@ -304,7 +410,9 @@ export function CompetenceProfileDialog({person,teamId,close}:{person:Competence
           <time dateTime={skill.assessedAt}>{formatAssessmentDate(skill.assessedAt)}</time>
         </li>)}
       </ul>}
-      <footer className="skills-dialog-footer"><button type="button" className="skills-button" onClick={close}>Fermer</button></footer>
+      <footer className="skills-dialog-footer"><button type="button" className="skills-button" onClick={close}>
+        {backToSkill?'Retour à la compétence':'Fermer'}
+      </button></footer>
     </CompetenceDialog>
   );
 }

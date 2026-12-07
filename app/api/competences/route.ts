@@ -3,9 +3,9 @@ import {checkOrigin,requireRole} from '@/lib/access';
 import {accessibleTeams} from '@/lib/team-access';
 import {labelKey} from '@/lib/hub';
 import {
-  isCompetenceLevel,type CompetenceAssessment,type CompetenceLibrarySkill,type CompetenceMatrix,
+  isCompetenceLevel,type CompetenceAssessment,type CompetenceFamily,type CompetenceLibrarySkill,type CompetenceMatrix,
   type CompetencePerson,type CompetenceProfileSkill,type CompetenceRelay,type CompetenceSearch,
-  type CompetenceSkill,type CompetenceTeam,
+  type CompetenceSkill,type CompetenceTeam,type CompetenceTrainedPerson,
 } from '@/lib/competences';
 
 const privateHeaders = {'Cache-Control':'private, no-store'};
@@ -22,6 +22,15 @@ const roster = `
   SELECT team_id,'person:'||id,name,NULL,active,revision FROM competence_people
 `;
 const teamIds = 'SELECT value FROM json_each(?)';
+const familyPaths = `family_paths(id,path,key_path) AS (
+  SELECT id,name,name_key FROM competence_families WHERE parent_id IS NULL
+  UNION ALL
+  SELECT f.id,p.path||' › '||f.name,p.key_path||' › '||f.name_key
+  FROM competence_families f JOIN family_paths p ON f.parent_id=p.id
+)`;
+const familyDescendants = `WITH RECURSIVE descendants(id) AS (
+  SELECT ? UNION SELECT f.id FROM competence_families f JOIN descendants d ON f.parent_id=d.id
+)`;
 
 function cleanText(value:unknown,max:number) {
   return typeof value==='string'&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value)
@@ -48,15 +57,32 @@ export async function GET(req:Request) {
     const requested = query.get('team')||'';
     if(requested&&!allowed.has(requested))return forbidden();
 
+    if(query.get('view')==='skill-people') {
+      const skillId = query.get('skill');
+      if(!isId(skillId))return fail('Choisissez une compétence.');
+      const {results} = await db.prepare(`WITH roster AS (${roster})
+        SELECT p.id,p.name,p.userId,a.level,a.assessed_at AS assessedAt,
+          json_group_array(json_object('id',t.id,'name',t.name) ORDER BY t.name COLLATE NOCASE,t.id) AS teamList
+        FROM competence_evaluations a JOIN roster p ON p.id=a.person_id AND p.active=1
+        JOIN teams t ON t.id=p.team_id
+        WHERE a.skill_id=? AND a.level IN ('I','L','U') AND p.team_id IN (${teamIds})
+        GROUP BY p.id,p.name,p.userId,a.level,a.assessed_at
+        ORDER BY a.level DESC,p.name COLLATE NOCASE,p.id`)
+        .bind(skillId,JSON.stringify(requested?[requested]:[...allowed]))
+        .all<Omit<CompetenceTrainedPerson,'teams'>&{teamList:string}>();
+      return reply({people:results.map(({teamList,...person})=>({...person,teams:JSON.parse(teamList) as CompetenceTeam[]}))});
+    }
+
     if(query.get('view')==='search') {
       const term = labelKey(cleanText(query.get('q')||'',120)),skillId = query.get('skill')||'';
       if(skillId?!isId(skillId):term.length<2)return fail('Saisissez au moins deux caractères ou choisissez une compétence.');
-      const filter = skillId?'s.id=?':'(instr(s.name_key,?)>0 OR instr(s.family_key,?)>0)';
+      const filter = skillId?'s.id=?':'(instr(s.name_key,?)>0 OR instr(COALESCE(f.key_path,s.family_key),?)>0)';
       const scope = JSON.stringify(requested?[requested]:[...allowed]);
-      const {results} = await db.prepare(`WITH roster AS (${roster})
-        SELECT s.id AS skillId,s.name AS skill,s.family,p.id AS personId,p.name,p.userId,
+      const {results} = await db.prepare(`WITH RECURSIVE roster AS (${roster}), ${familyPaths}
+        SELECT s.id AS skillId,s.name AS skill,COALESCE(f.path,s.family) AS family,p.id AS personId,p.name,p.userId,
           a.assessed_at AS assessedAt,json_group_array(t.name ORDER BY t.name COLLATE NOCASE,t.id) AS teamNames
         FROM competence_evaluations a JOIN competence_library s ON s.id=a.skill_id
+        LEFT JOIN family_paths f ON f.id=s.family_id
         JOIN roster p ON p.id=a.person_id AND p.active=1 JOIN teams t ON t.id=p.team_id
         WHERE p.team_id IN (${teamIds}) AND a.level='U' AND ${filter}
         GROUP BY s.id,p.id,p.name,p.userId,a.assessed_at
@@ -69,13 +95,14 @@ export async function GET(req:Request) {
     if(query.get('view')==='person') {
       const person = query.get('person');
       if(!requested||!isId(person))return fail('Choisissez un service et un collaborateur.');
-      const {results} = await db.prepare(`WITH roster AS (${roster})
-        SELECT s.id,s.name,s.family,a.level,a.assessed_at AS assessedAt,ts.skill_id IS NOT NULL AS inMatrix
+      const {results} = await db.prepare(`WITH RECURSIVE roster AS (${roster}), ${familyPaths}
+        SELECT s.id,s.name,COALESCE(f.path,s.family) AS family,a.level,a.assessed_at AS assessedAt,ts.skill_id IS NOT NULL AS inMatrix
         FROM competence_evaluations a JOIN competence_library s ON s.id=a.skill_id
+        LEFT JOIN family_paths f ON f.id=s.family_id
         JOIN roster p ON p.id=a.person_id AND p.team_id=? AND p.active=1
         LEFT JOIN competence_team_skills ts ON ts.skill_id=s.id AND ts.team_id=p.team_id AND ts.active=1
         WHERE p.id=? AND a.level<>''
-        ORDER BY s.family COLLATE NOCASE,s.name COLLATE NOCASE,s.id`)
+        ORDER BY family COLLATE NOCASE,s.name COLLATE NOCASE,s.id`)
         .bind(requested,person).all<Omit<CompetenceProfileSkill,'inMatrix'>&{inMatrix:number}>();
       return reply({skills:results.map(skill=>({...skill,inMatrix:Boolean(skill.inMatrix)}))});
     }
@@ -84,12 +111,19 @@ export async function GET(req:Request) {
       ORDER BY rank,name COLLATE NOCASE,id`).bind(JSON.stringify([...allowed])).all<CompetenceTeam>();
     const teamId = requested||teams[0]?.id;
     if(!teamId)return forbidden();
-    const [library,skills,people,assessments] = await Promise.all([
-      db.prepare(`SELECT id,name,family,revision FROM competence_library
-        ORDER BY family COLLATE NOCASE,name COLLATE NOCASE,id`).all<CompetenceLibrarySkill>(),
-      db.prepare(`SELECT s.id,s.name,s.family,ts.target,ts.revision
+    const [families,library,skills,people,assessments] = await Promise.all([
+      db.prepare(`WITH RECURSIVE ${familyPaths}
+        SELECT f.id,f.parent_id AS parentId,f.name,p.path,f.revision FROM competence_families f
+        JOIN family_paths p ON p.id=f.id ORDER BY p.path COLLATE NOCASE,f.id`).all<CompetenceFamily>(),
+      db.prepare(`WITH RECURSIVE ${familyPaths}
+        SELECT s.id,s.name,s.family_id AS familyId,COALESCE(f.path,s.family) AS family,s.revision
+        FROM competence_library s LEFT JOIN family_paths f ON f.id=s.family_id
+        ORDER BY family COLLATE NOCASE,s.name COLLATE NOCASE,s.id`).all<CompetenceLibrarySkill>(),
+      db.prepare(`WITH RECURSIVE ${familyPaths}
+        SELECT s.id,s.name,s.family_id AS familyId,COALESCE(f.path,s.family) AS family,ts.target,ts.revision
         FROM competence_team_skills ts JOIN competence_library s ON s.id=ts.skill_id
-        WHERE ts.team_id=? AND ts.active=1 ORDER BY s.family COLLATE NOCASE,s.name COLLATE NOCASE,s.id`)
+        LEFT JOIN family_paths f ON f.id=s.family_id
+        WHERE ts.team_id=? AND ts.active=1 ORDER BY family COLLATE NOCASE,s.name COLLATE NOCASE,s.id`)
         .bind(teamId).all<CompetenceSkill>(),
       db.prepare(`WITH roster AS (${roster}) SELECT id,name,userId,active,revision FROM roster WHERE team_id=?
         ORDER BY active DESC,name COLLATE NOCASE,id`).bind(teamId).all<CompetencePerson>(),
@@ -102,7 +136,7 @@ export async function GET(req:Request) {
         WHERE p.team_id=? AND p.active=1`).bind(teamId).all<CompetenceAssessment>(),
     ]);
     return reply({
-      teams,teamId,library:library.results,canEditLibrary:user.role==='admin',
+      teams,teamId,families:families.results,library:library.results,canEditLibrary:user.role==='admin',
       skills:skills.results,people:people.results,assessments:assessments.results,
     } satisfies CompetenceMatrix);
   } catch(error) {
@@ -124,26 +158,59 @@ export async function POST(req:Request) {
     if(!allowed.has(team))return forbidden();
     const db = database();
 
+    if(body.action==='family') {
+      const name = cleanText(body.name,80),nameKey = labelKey(name);
+      const {id,revision} = body;
+      const parentId = body.parentId??null;
+      if(!nameKey||parentId!==null&&!isId(parentId))return fail('Renseignez le nom et choisissez une famille parente valide.');
+      if(id!==undefined&&user.role!=='admin')
+        return fail('La modification des familles communes est réservée aux administrateurs du site.',403);
+      if(parentId!==null&&!await db.prepare('SELECT id FROM competence_families WHERE id=?').bind(parentId).first())
+        return fail('La famille parente n’existe plus.',409);
+
+      const duplicateMessage = 'Une famille porte déjà ce nom à cet emplacement.';
+      if(id===undefined) {
+        const newId = crypto.randomUUID();
+        const result = await db.prepare('INSERT OR IGNORE INTO competence_families (id,parent_id,name,name_key) VALUES (?,?,?,?)')
+          .bind(newId,parentId,name,nameKey).run();
+        return result.meta.changes?reply({id:newId}):fail(duplicateMessage,409);
+      }
+
+      if(!isId(id)||!isRevision(revision)||revision<1)return fail('Famille invalide.');
+      const result = await db.prepare(`${familyDescendants}
+        UPDATE OR IGNORE competence_families SET name=?,name_key=?,parent_id=?,revision=revision+1
+        WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM descendants WHERE id=?)`)
+        .bind(id,name,nameKey,parentId,id,revision,parentId).run();
+      if(result.meta.changes)return reply({id});
+      if(parentId!==null&&await db.prepare(`${familyDescendants} SELECT 1 FROM descendants WHERE id=?`).bind(id,parentId).first())
+        return fail('Choisissez une famille parente située en dehors de cette branche.');
+      const duplicate = await db.prepare('SELECT id FROM competence_families WHERE parent_id IS ? AND name_key=? AND id<>?')
+        .bind(parentId,nameKey,id).first();
+      return duplicate?fail(duplicateMessage,409):changed();
+    }
+
     if(body.action==='library-skill') {
       const name = cleanText(body.name,120),nameKey = labelKey(name);
-      const family = cleanText(body.family,70),familyKey = labelKey(family);
-      const {id,revision,target} = body;
-      if(!nameKey||!familyKey)return fail('Renseignez le nom et la famille de la compétence.');
+      const {familyId,id,revision,target} = body;
+      if(!nameKey||!isId(familyId))return fail('Renseignez le nom et choisissez une famille ou une sous-famille.');
+      const family = await db.prepare('SELECT name FROM competence_families WHERE id=?').bind(familyId).first<{name:string}>();
+      if(!family)return fail('La famille sélectionnée n’existe plus.',409);
+      const familyKey = 'family-id:'+familyId;
       if(id!==undefined) {
         if(user.role!=='admin')return fail('La modification du référentiel est réservée aux administrateurs du site.',403);
         if(!isId(id)||!isRevision(revision)||revision<1)return fail('Compétence invalide.');
         const result = await db.prepare(`UPDATE OR IGNORE competence_library
-          SET name=?,name_key=?,family=?,family_key=?,revision=revision+1 WHERE id=? AND revision=?`)
-          .bind(name,nameKey,family,familyKey,id,revision).run();
+          SET name=?,name_key=?,family=?,family_key=?,family_id=?,revision=revision+1 WHERE id=? AND revision=?`)
+          .bind(name,nameKey,family.name,familyKey,familyId,id,revision).run();
         if(result.meta.changes)return reply({id});
-        const duplicate = await db.prepare('SELECT id FROM competence_library WHERE name_key=? AND family_key=? AND id<>?')
-          .bind(nameKey,familyKey,id).first();
+        const duplicate = await db.prepare('SELECT id FROM competence_library WHERE name_key=? AND family_id=? AND id<>?')
+          .bind(nameKey,familyId,id).first();
         return duplicate?fail('Cette compétence existe déjà dans cette famille.',409):changed();
       }
       if(target!==undefined&&!isTarget(target))return fail('Choisissez une cible de 1 à 99 personnes autonomes.');
       const skillId = crypto.randomUUID();
-      const insert = db.prepare(`INSERT INTO competence_library (id,name,name_key,family,family_key)
-        VALUES (?,?,?,?,?) ON CONFLICT(name_key,family_key) DO NOTHING`).bind(skillId,name,nameKey,family,familyKey);
+      const insert = db.prepare(`INSERT OR IGNORE INTO competence_library (id,name,name_key,family,family_key,family_id)
+        VALUES (?,?,?,?,?,?)`).bind(skillId,name,nameKey,family.name,familyKey,familyId);
       const result = target===undefined ? await insert.run() : (await db.batch([
         insert,
         db.prepare(`INSERT INTO competence_team_skills (team_id,skill_id,target)

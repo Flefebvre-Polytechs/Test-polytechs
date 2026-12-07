@@ -118,10 +118,23 @@ export const competenceAssessments=sqliteTable('competence_assessments',{
   check('competence_assessment_level',sql`${t.level} IN ('','I','L','U')`),
   index('competence_assessments_relay').on(t.teamId,t.level,t.skillId),
 ]);
+export const competenceFamilies=sqliteTable('competence_families',{
+  id:text('id').primaryKey(),parentId:text('parent_id'),name:text('name').notNull(),
+  nameKey:text('name_key').notNull(),revision:integer('revision').notNull().default(1),
+},t=>[
+  foreignKey({columns:[t.parentId],foreignColumns:[t.id]}),
+  uniqueIndex('competence_families_sibling_name').on(sql`COALESCE(${t.parentId},'')`,t.nameKey),
+  index('competence_families_parent').on(t.parentId),
+  check('competence_family_parent',sql`${t.parentId} IS NULL OR ${t.parentId} <> ${t.id}`),
+]);
 export const competenceLibrary=sqliteTable('competence_library',{
   id:text('id').primaryKey(),name:text('name').notNull(),nameKey:text('name_key').notNull(),
   family:text('family').notNull(),familyKey:text('family_key').notNull(),revision:integer('revision').notNull().default(1),
-},t=>[uniqueIndex('competence_library_name_family').on(t.nameKey,t.familyKey)]);
+  familyId:text('family_id').references(()=>competenceFamilies.id),
+},t=>[
+  uniqueIndex('competence_library_name_family').on(t.nameKey,t.familyKey),
+  uniqueIndex('competence_library_family_skill').on(t.familyId,t.nameKey),
+]);
 export const competenceTeamSkills=sqliteTable('competence_team_skills',{
   teamId:text('team_id').notNull().references(()=>teams.id),skillId:text('skill_id').notNull().references(()=>competenceLibrary.id),
   target:integer('target').notNull().default(2),active:integer('active').notNull().default(1),revision:integer('revision').notNull().default(1),
