@@ -33,6 +33,34 @@ try{
  assert.equal((await post(functionGrant)).status,200);
  let functionalListing=await (await users.GET(req(cookies.admin))).json();assert.ok(JSON.parse(functionalListing.users.find(u=>u.id==='lead').function_roles).includes('pdp_manager'));
  assert.equal((await post(functionGrant)).status,409,'Stale grant rejected');
+
+ const disableLead={action:'account-status',id:'lead',disabled:true,expectedDisabledAt:null};
+ assert.equal((await post(disableLead,'lead')).status,403,'Team admins cannot deactivate accounts');
+ assert.equal((await post(disableLead,'admin',users,'https://evil.test')).status,403);
+ assert.equal((await post({...disableLead,id:'admin'})).status,400,'Administrators cannot deactivate themselves');
+ assert.equal((await post({...disableLead,id:'does-not-exist'})).status,404);
+ const deactivation=await post(disableLead);
+ assert.equal(deactivation.status,200);
+ const {disabledAt}=await deactivation.json();
+ assert.ok(Date.parse(disabledAt));
+ assert.equal((await post(disableLead)).status,409,'A stale deactivation does not change the stored status');
+ const disabledMember=(await (await users.GET(req(cookies.admin))).json()).users.find(u=>u.id==='lead');
+ assert.equal(disabledMember.disabled_at,disabledAt);
+ assert.equal(disabledMember.photo_updated_at,'2026-11-02T11:00:00.000Z');
+ assert.ok(JSON.parse(disabledMember.function_roles).includes('pdp_manager'));
+ assert.equal(db.prepare("SELECT level FROM team_members WHERE user_id='lead' AND team_id='production'").get().level,'team_admin');
+ const revokedCookie=cookies.lead;
+ assert.equal((await teams.GET(req(revokedCookie))).status,401);
+ assert.equal(await access.issueSession('lead','email-verified'),null);
+ const reactivateLead={...disableLead,disabled:false,expectedDisabledAt:disabledAt};
+ assert.equal((await post({...reactivateLead,expectedDisabledAt:'stale'})).status,409);
+ assert.equal((await post(reactivateLead)).status,200);
+ assert.equal(await access.currentUser(req(revokedCookie)),null,'Reactivation never restores revoked sessions');
+ cookies.lead=(await access.issueSession('lead','email-verified')).split(';')[0];
+ assert.equal((await teams.GET(req(cookies.lead))).status,200,'A fresh session regains the retained service permissions');
+ const accountAudit=db.prepare("SELECT action,user_id,detail FROM security_events WHERE action IN ('user_disabled','user_reactivated') ORDER BY rowid").all();
+ assert.deepEqual(accountAudit.map(e=>[e.action,e.user_id,e.detail]),[['user_disabled','admin','lead'],['user_reactivated','admin','lead']]);
+
  assert.equal((await post({...functionGrant,enabled:false,expected:true})).status,200);
  assert.equal((await post({...functionGrant,functionRole:'hsee_approver',id:'other-admin'})).status,200,'Global admins also need an explicit HSEE assignment');
  const created=await (await post({action:'create',displayName:'Nouvelle personne',email:'nouvelle@example.test',password:'AnInitialPasswordWithEnoughLength',role:'reader'})).json();assert.ok(created.id,'Create returns the stable account ID so the UI can open service assignment');assert.equal(db.prepare('SELECT email FROM users WHERE id=?').get(created.id).email,'nouvelle@example.test');assert.equal((await post({action:'member',teamId:'rh',userId:created.id,level:'viewer',expectedLevel:'none'},'admin',teams)).status,200,'A newly created person can be assigned without a second search');
@@ -47,5 +75,5 @@ try{
  assert.equal((await post({action:'revoke-sessions',id:'does-not-exist'})).status,404);
  assert.equal((await post({action:'role',id:'other-admin',role:'reader',expectedRole:'admin'})).status,200);assert.equal(db.prepare("SELECT count(*) n FROM users WHERE role='admin'").get().n,1);assert.equal(db.prepare("SELECT count(*) n FROM member_function_roles WHERE user_id='other-admin'").get().n,0,'Downgrading to reader revokes functional roles');assert.equal((await post({action:'role',id:'admin',role:'reader'},'other-admin')).status,401);
  assert.equal(db.prepare("SELECT count(*) n FROM security_events WHERE action='user_name_changed'").get().n,1);assert.equal(db.prepare("SELECT count(*) n FROM security_events WHERE action='user_sessions_revoked'").get().n,1);
- console.log('Global members: all-account inventory, unassigned users, global-admin-only API, team-admin refusal, CSRF, concurrent names and roles, self/last-admin protection, session revocation, multi-service assignments, stale permissions, RH confidentiality and audit events passed.');
+ console.log('Global members: global and team permissions, account deactivation and reactivation, retained photos and roles, API and CSRF guards, session revocation, RH confidentiality and audit events passed.');
 }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});delete globalThis.membersDb;}

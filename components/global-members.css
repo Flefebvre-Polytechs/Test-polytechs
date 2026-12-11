@@ -40,3 +40,65 @@
 .member-detail-tabs{flex-wrap:wrap}
 @media(max-width:700px){.members-role-board{grid-template-columns:minmax(0,1fr);gap:1rem}.role-grant{display:grid}.member-detail-tabs button{min-width:0}}
 .members-role-board>label{align-self:start}
+
+.member-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  border-radius: 6px;
+  background: #eaf5ee;
+  color: #256246;
+  padding: 4px 8px;
+  font-weight: 650;
+}
+.member-state.needs-review {
+  background: #fff3de;
+  color: #81551b;
+}
+.member-state.is-disabled {
+  background: #f9e9eb;
+  color: #91303d;
+}
+.member-state svg {
+  flex: none;
+}
+.member-account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  flex: none;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #dfe8f1;
+  border-radius: 10px;
+  background: #f6f9fc;
+}
+.member-account-bar small {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #566d83;
+}
+.member-account-bar .member-account-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border-color: #b6d3e6;
+  background: #fff;
+}
+.member-account-bar .is-disable-action {
+  border-color: #e6c6cb;
+  color: #91303d;
+}
+.member-account-bar .is-disable-action:hover:enabled {
+  background: #f9e9eb;
+}
+.member-account-toggle:focus-visible {
+  outline: 2px solid #0074b9;
+  outline-offset: 3px;
+}

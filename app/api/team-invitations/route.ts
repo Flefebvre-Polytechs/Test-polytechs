@@ -1,5 +1,5 @@
 import {database} from '@/db/raw';
-import {account,checkOrigin,currentUser,hashPassword,requireRole} from '@/lib/access';
+import {account,checkOrigin,currentUser,hashPassword,requireRole,type DbUser} from '@/lib/access';
 import {accessibleTeams,teamsAllowed} from '@/lib/team-access';
 
 const levels=['viewer','user','contributor','team_admin'];
@@ -20,7 +20,7 @@ async function invitation(token:unknown){
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;
  const row=await database().prepare('SELECT i.*,t.name team_name FROM team_invitations i JOIN teams t ON t.id=i.team_id WHERE token_hash=?').bind(await digest(token)).first<Invitation>();
  if(!row||row.used_at||row.revoked_at||row.expires_at<=Date.now())return null;
- const issuer=await database().prepare('SELECT * FROM users WHERE id=?').bind(row.created_by).first<any>();
+ const issuer=await database().prepare('SELECT * FROM users WHERE id=? AND disabled_at IS NULL').bind(row.created_by).first<DbUser>();
  if(!issuer||issuer.must_change_password||!await teamsAllowed(account(issuer),[row.team_id],true,'manage'))return null;
  return row;
 }
@@ -64,7 +64,12 @@ export async function POST(req:Request){
    // Every dependent write is conditioned on a unique claim. Revocation, expiry
    // and issuer permissions are checked atomically again after password hashing.
    const now=Date.now(),claimed='EXISTS (SELECT 1 FROM team_invitations WHERE id=? AND acceptance_id=?)';
-   const statements=[db.prepare(`UPDATE team_invitations SET used_at=?,acceptance_id=?,consumed_by=NULL WHERE id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>? AND EXISTS (SELECT 1 FROM users u WHERE u.id=created_by AND u.must_change_password=0 AND (u.role='admin' OR (u.role='editor' AND EXISTS (SELECT 1 FROM team_members m WHERE m.user_id=u.id AND m.team_id=team_invitations.team_id AND m.level='team_admin'))))`).bind(now,claim,row.id,now)];
+   const statements=[db.prepare(`UPDATE team_invitations SET used_at=?,acceptance_id=?,consumed_by=NULL
+    WHERE id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?
+     AND (? IS NULL OR EXISTS (SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL))
+     AND EXISTS (SELECT 1 FROM users u WHERE u.id=created_by AND u.disabled_at IS NULL AND u.must_change_password=0
+      AND (u.role='admin' OR (u.role='editor' AND EXISTS (SELECT 1 FROM team_members m WHERE m.user_id=u.id AND m.team_id=team_invitations.team_id AND m.level='team_admin'))))`)
+    .bind(now,claim,row.id,now,existing?.id??null,existing?.id??null)];
    if(!existing)statements.push(db.prepare(`INSERT INTO users(id,username,display_name,role,password_hash,must_change_password,created_at,email) SELECT ?,?,?,?,?,0,?,? WHERE ${claimed}`).bind(userId,username,displayName,row.level==='viewer'?'reader':'editor',passwordHash,new Date(now).toISOString(),row.email,row.id,claim));
    else statements.push(db.prepare(`UPDATE users SET email=? WHERE id=? AND (email IS NULL OR lower(trim(email))=?) AND ${claimed}`).bind(row.email,userId,row.email,row.id,claim));
    if(!existing)statements.push(db.prepare(`INSERT INTO user_profiles(user_id,locale) SELECT ?,? WHERE ${claimed}`).bind(userId,locale,row.id,claim));
@@ -90,11 +95,13 @@ export async function POST(req:Request){
   const pending=await db.prepare('SELECT id FROM team_invitations WHERE email=? AND team_id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?').bind(email,body.teamId,Date.now()).first();
   if(pending)return fail('Une invitation est déjà en attente pour cette adresse. Révoquez-la avant d’en créer une nouvelle.',409);
   const token=hex(crypto.getRandomValues(new Uint8Array(32))),id=crypto.randomUUID(),expiresAt=Date.now()+7*24*60*60*1000;
-  try{await db.batch([
+  try{const [,created]=await db.batch([
    db.prepare('UPDATE team_invitations SET revoked_at=? WHERE email=? AND team_id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at<=?').bind(Date.now(),email,body.teamId,Date.now()),
-   db.prepare('INSERT INTO team_invitations(id,token_hash,email,team_id,level,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,await digest(token),email,body.teamId,body.level,gate.user!.id,new Date().toISOString(),expiresAt),
-   db.prepare('INSERT INTO security_events(id,action,user_id,detail,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),'team_invitation_created',gate.user!.id,body.teamId,new Date().toISOString())
-  ])}catch{return fail('Une invitation est déjà en attente pour cette adresse. Révoquez-la avant d’en créer une nouvelle.',409)}
+   db.prepare(`INSERT INTO team_invitations(id,token_hash,email,team_id,level,created_by,created_at,expires_at)
+    SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL)`)
+    .bind(id,await digest(token),email,body.teamId,body.level,gate.user!.id,new Date().toISOString(),expiresAt,gate.user!.id),
+   db.prepare('INSERT INTO security_events(id,action,user_id,detail,created_at) SELECT ?,?,?,?,? WHERE changes()=1').bind(crypto.randomUUID(),'team_invitation_created',gate.user!.id,body.teamId,new Date().toISOString()),
+  ]);if(!created.meta.changes)return fail('Connexion nécessaire.',401)}catch{return fail('Une invitation est déjà en attente pour cette adresse. Révoquez-la avant d’en créer une nouvelle.',409)}
   const origin=new URL(process.env.POLYTECHS_PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL||req.url).origin;
   return reply({id,email,expiresAt,url:origin+'/invitation#'+token});
  }catch(e){return e instanceof Error&&e.message==='body-too-large'?fail('Requête trop volumineuse.',413):fail('Gestion des invitations impossible.',503)}

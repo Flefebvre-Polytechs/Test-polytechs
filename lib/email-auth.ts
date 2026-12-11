@@ -12,7 +12,10 @@ export async function startChallenge(user:DbUser,purpose:'login'|'reset'){
  const expiresAt=Date.now()+(purpose==='login'?10:30)*60000,db=database(),tokenHash=digest(token);
  // Bound retained challenge storage; expired rows never authorize any operation.
  await db.prepare('DELETE FROM auth_challenges WHERE expires_at<?').bind(Date.now()-86400000).run();
- await db.prepare('INSERT INTO auth_challenges(token_hash,user_id,purpose,secret_hash,email,password_snapshot,expires_at) VALUES(?,?,?,?,?,?,?)').bind(tokenHash,user.id,purpose,digest(token+':'+code),user.email,user.password_hash,expiresAt).run();
+ const inserted=await db.prepare(`INSERT INTO auth_challenges(token_hash,user_id,purpose,secret_hash,email,password_snapshot,expires_at)
+  SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL AND email=? AND password_hash=?)`)
+  .bind(tokenHash,user.id,purpose,digest(token+':'+code),user.email,user.password_hash,expiresAt,user.id,user.email,user.password_hash).run();
+ if(!inserted.meta.changes)return null;
  try{await sendSecurityMail(user.email,purpose==='login'?'Polytechs Connect — Code de connexion':'Polytechs Connect — Réinitialisation du mot de passe',purpose==='login'?`Votre code de connexion Polytechs Connect : ${code}\n\nValable 10 minutes, pour une seule connexion. Ne partagez jamais ce code. Si vous n’êtes pas à l’origine de cette demande, ignorez ce message et contactez votre administrateur.`:`Pour choisir un nouveau mot de passe, ouvrez ce lien valable 30 minutes :\n${publicOrigin()}/reinitialisation#reset=${token}\n\nCe lien est à usage unique. Si vous n’êtes pas à l’origine de cette demande, ignorez ce message. Votre mot de passe reste inchangé.`)}catch{await db.prepare('DELETE FROM auth_challenges WHERE token_hash=?').bind(tokenHash).run();throw Error('Security mail unavailable.');}
  return {challenge:token,expiresAt,destination:user.email.replace(/^(.).*(@.*)$/,'$1•••$2')};
 }
@@ -27,7 +30,7 @@ export async function consumeChallenge(token:unknown,purpose:'login'|'reset',cod
  if(!attempt)return authError('Lien ou code invalide ou expiré.',410);
  const candidate=digest(token+':'+(purpose==='login'&&typeof code==='string'?code:''));
  if(purpose==='login'&&(typeof code!=='string'||!/^\d{6}$/.test(code)||!timingSafeEqual(Buffer.from(row.secret_hash,'hex'),Buffer.from(candidate,'hex'))))return authError('Code incorrect. Après 5 essais, demandez un nouveau code.',401);
- const user=await db.prepare('SELECT * FROM users WHERE id=? AND email=? AND password_hash=?').bind(row.user_id,row.email,row.password_snapshot).first<DbUser>();
+ const user=await db.prepare('SELECT * FROM users WHERE id=? AND email=? AND password_hash=? AND disabled_at IS NULL').bind(row.user_id,row.email,row.password_snapshot).first<DbUser>();
  if(!user)return authError('Le compte a changé. Recommencez la connexion.',410);
  let passwordHash='';if(purpose==='reset'){
   if(typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256||(newPassword.toLowerCase()===user.username||newPassword.toLowerCase()===user.email?.toLowerCase()))return authError('Choisissez un mot de passe de 12 caractères minimum, différent de votre adresse e-mail.');
@@ -35,7 +38,10 @@ export async function consumeChallenge(token:unknown,purpose:'login'|'reset',cod
  }
  const claim=crypto.randomUUID(),now=Date.now(),material=purpose==='login'?await sessionMaterial():null;
  const claimed='EXISTS (SELECT 1 FROM auth_challenges WHERE token_hash=? AND claim=?)';
- const statements=[db.prepare('UPDATE auth_challenges SET used_at=?,claim=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND attempts<=5 AND EXISTS (SELECT 1 FROM users WHERE id=user_id AND email=auth_challenges.email AND password_hash=password_snapshot)').bind(now,claim,tokenHash,now)];
+ const statements=[db.prepare(`UPDATE auth_challenges SET used_at=?,claim=?
+  WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND attempts<=5
+   AND EXISTS (SELECT 1 FROM users WHERE id=user_id AND email=auth_challenges.email AND password_hash=password_snapshot AND disabled_at IS NULL)`)
+  .bind(now,claim,tokenHash,now)];
  if(material)statements.push(db.prepare(`INSERT INTO sessions(token_hash,user_id,expires_at,email_verified,last_activity_at) SELECT ?,?,?,1,? WHERE ${claimed}`).bind(material.hash,user.id,material.expires,material.lastActivityAt,tokenHash,claim));
  else{
   statements.push(db.prepare(`UPDATE users SET password_hash=?,must_change_password=0 WHERE id=? AND ${claimed}`).bind(passwordHash,user.id,tokenHash,claim));

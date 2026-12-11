@@ -124,5 +124,43 @@ try{
  assert.equal((await post({action:'email',id:created.id,email:'updated.person@example.test',currentPassword:replacement},adminCookie,'https://example.test',users)).status,200);
  assert.equal(await access.currentUser(req(createdCookie)),null);assert.equal((await post({action:'login',email:createdEmail,password:replacement})).status,401);assert.equal((await post({action:'login',email:'updated.person@example.test',password:replacement})).status,200);
  const queued=globalThis.emailAfterTasks.length;await post({action:'forgot-password',identifier:'admin'});assert.equal(globalThis.emailAfterTasks.length,queued,'Recovery uses email only');
+
+ const beforeOffboarding=await access.userByName('selected');
+ const offboardSession=await access.issueSession('selected','email-verified');
+ const device=(await post({action:'remember-epi'},offboardSession)).headers.get('set-cookie').split(';')[0];
+ const epiAccount=async()=>await (await auth.GET(new Request('https://example.test/api/auth?scope=epi-scan',{headers:{cookie:device}}))).json();
+ assert.equal((await epiAccount()).account.id,'selected');
+ const pendingLogin=await emailAuth.startChallenge(beforeOffboarding,'login'),pendingCode=latestCode();
+ const pendingReset=await emailAuth.startChallenge(beforeOffboarding,'reset');
+ Object.assign(process.env,{POLYTECHS_EMAIL_MFA_REQUIRED:'true',POLYTECHS_EMAIL_MFA_EXEMPT_EMAIL:exemptEmail});
+ const deactivate={action:'account-status',id:'selected',disabled:true,expectedDisabledAt:null};
+ const deactivated=await post(deactivate,adminCookie,'https://example.test',users);
+ assert.equal(deactivated.status,200);
+ assert.equal(await access.currentUser(req(offboardSession)),null);
+ assert.equal(await access.touchSession(req(offboardSession)),false);
+ assert.equal((await epiAccount()).account,null);
+ assert.equal((await post({action:'remember-epi'},device)).status,401);
+ assert.equal(db.prepare("SELECT count(*) n FROM auth_challenges WHERE user_id='selected'").get().n,0,'Pending login and reset challenges are revoked');
+ assert.equal((await verify(pendingLogin.challenge,pendingCode)).status,410);
+ assert.equal((await post({action:'reset-password',token:pendingReset.challenge,newPassword:password})).status,410);
+ const mailBeforeDisabledRecovery=messages.length;
+ assert.equal(await emailAuth.startChallenge(beforeOffboarding,'login'),null,'A stale account snapshot cannot start a login challenge');
+ for(const scope of ['site','epi-scan']){
+  const blocked=await post({action:'login',email:exemptEmail,password:replacement,scope});
+  assert.equal(blocked.status,401,'Account status also applies to accounts exempt from email MFA');
+  assert.equal(blocked.headers.get('set-cookie'),null);
+ }
+ const disabledRecovery=await post({action:'forgot-password',identifier:exemptEmail});
+ const missingRecovery=await post({action:'forgot-password',identifier:'unregistered@example.test'});
+ assert.deepEqual(await disabledRecovery.json(),await missingRecovery.json());
+ assert.equal(globalThis.emailAfterTasks.length,queued);
+ assert.equal(messages.length,mailBeforeDisabledRecovery);
+ const reactivate={...deactivate,disabled:false,expectedDisabledAt:(await deactivated.json()).disabledAt};
+ assert.equal((await post(reactivate,adminCookie,'https://example.test',users)).status,200);
+ assert.equal(await access.currentUser(req(offboardSession)),null);
+ assert.equal((await epiAccount()).account,null);
+ assert.equal((await verify(pendingLogin.challenge,pendingCode)).status,410);
+ assert.equal((await post({action:'login',email:exemptEmail,password:replacement})).status,200,'A new password verification is accepted after reactivation');
+
  console.log('Email authentication: migrations, CSRF, no session before OTP, legacy-session rejection, hashed codes, wrong/expired/reused codes, missing email, changed account/concurrent claim, generic recovery, trusted URLs, password policy, concurrent single-use reset, session revocation, delivery failure, staged rollout and admin-only email changes passed.');
 }finally{globalThis.fetch=originalFetch;for(const [key,value] of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value}db.close();fs.rmSync(dir,{recursive:true,force:true});delete globalThis.emailAuthDb;}
